@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Copyright (c) 2012-2021, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/init.h>
@@ -31,6 +34,9 @@
 #include <dsp/q6core.h>
 #include <dsp/q6common.h>
 #include <dsp/audio_cal_utils.h>
+// Pico-Audio start: AUDIO_F0022: Adding adsp ssr interface
+#include <dsp/adsp-loader.h>
+// Pico-Audio end: AUDIO_F0022
 
 #include "msm-pcm-routing-v2.h"
 #include "msm-pcm-routing-devdep.h"
@@ -1654,6 +1660,11 @@ static int msm_pcm_routing_channel_mixer_v2(int fe_id, bool perf_mode,
 	}
 
 	be_id = channel_mixer_v2[fe_id][sess_type].port_idx - 1;
+        if (be_id < 0 || be_id >= MSM_BACKEND_DAI_MAX) {
+		pr_err("%s: Received out of bounds be_id %d\n",
+				__func__, be_id);
+		return -EINVAL;
+	}
 	channel_mixer_v2[fe_id][sess_type].input_channels[0] =
 		channel_mixer_v2[fe_id][sess_type].input_channel;
 
@@ -30662,6 +30673,10 @@ static int msm_routing_probe(struct snd_soc_component *component)
 	snd_soc_add_component_controls(component,
 			port_multi_channel_map_mixer_controls,
 			ARRAY_SIZE(port_multi_channel_map_mixer_controls));
+
+	// Pico-Audio start: AUDIO_F0022: Adding adsp ssr interface
+	snd_adsp_ssr_add_controls(component);
+	// Pico-Audio end: AUDIO_F0022
 
 	return 0;
 }

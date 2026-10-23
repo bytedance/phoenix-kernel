@@ -14,6 +14,9 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #ifndef __ASM_EXCEPTION_H
 #define __ASM_EXCEPTION_H
@@ -41,7 +44,27 @@ static inline u32 disr_to_esr(u64 disr)
 	return esr;
 }
 
-asmlinkage void call_on_irq_stack(struct pt_regs *regs,
-				  void (*func)(struct pt_regs *));
+bool suitable_to_call_on_irq_stack(unsigned long sp);
+/* this function is only safe to be called with preemption disabled +
+ * irq disabled + non irq context */
+asmlinkage void call_on_irq_stack(void *parm, void *func);
+#define CALL_ON_IRQ_STACK0(func)					\
+	do {								\
+		char sp;						\
+		if (suitable_to_call_on_irq_stack((unsigned long)(&sp))) \
+			call_on_irq_stack((void *)(NULL), (void *)(func)); \
+		else							\
+			func();						\
+	} while (0)
+
+#define CALL_ON_IRQ_STACK1(p1, func)					\
+	do {								\
+		char sp;						\
+		if (suitable_to_call_on_irq_stack((unsigned long)(&sp))) \
+			call_on_irq_stack((void *)(p1), (void *)(func)); \
+		else							\
+			func(p1);					\
+	} while (0)
+
 
 #endif	/* __ASM_EXCEPTION_H */

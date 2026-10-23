@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2012-2019, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/usb/usbpd.h>
@@ -152,13 +155,13 @@ static void dp_usbpd_get_status(struct dp_usbpd_private *pd)
 	status->base.hpd_high  = (buf & BIT(7)) ? true : false;
 	status->base.hpd_irq   = (buf & BIT(8)) ? true : false;
 
-	DP_DEBUG("low_pow_st = %d, adaptor_dp_en = %d, multi_func = %d\n",
+	DP_INFO("low_pow_st = %d, adaptor_dp_en = %d, multi_func = %d\n",
 			status->low_pow_st, status->adaptor_dp_en,
 			status->base.multi_func);
-	DP_DEBUG("usb_config_req = %d, exit_dp_mode = %d, hpd_high =%d\n",
+	DP_INFO("usb_config_req = %d, exit_dp_mode = %d, hpd_high =%d\n",
 			status->usb_config_req,
 			status->exit_dp_mode, status->base.hpd_high);
-	DP_DEBUG("hpd_irq = %d\n", status->base.hpd_irq);
+	DP_INFO("hpd_irq = %d\n", status->base.hpd_irq);
 
 	dp_usbpd_init_port(&status->port, port);
 }
@@ -246,7 +249,7 @@ static void dp_usbpd_connect_cb(struct usbpd_svid_handler *hdlr,
 		return;
 	}
 
-	DP_DEBUG("peer_usb_comm: %d\n");
+	DP_INFO("peer_usb_comm: %d\n",peer_usb_comm);
 	pd->dp_usbpd.base.peer_usb_comm = peer_usb_comm;
 	dp_usbpd_send_event(pd, DP_USBPD_EVT_DISCOVER);
 }
@@ -359,6 +362,8 @@ static void dp_usbpd_response_cb(struct usbpd_svid_handler *hdlr, u8 cmd,
 
 	switch (cmd) {
 	case USBPD_SVDM_DISCOVER_MODES:
+		if (pd->forced_disconnect)
+			pd->forced_disconnect=false;
 		pd->vdo = *vdos;
 		dp_usbpd_get_capabilities(pd);
 
@@ -374,8 +379,10 @@ static void dp_usbpd_response_cb(struct usbpd_svid_handler *hdlr, u8 cmd,
 		break;
 	case USBPD_SVDM_ATTENTION:
 		if (pd->forced_disconnect)
+		{
+			DP_ERR("force disconnect\n");
 			break;
-
+		}
 		pd->vdo = *vdos;
 		dp_usbpd_get_status(pd);
 
@@ -411,6 +418,7 @@ static void dp_usbpd_response_cb(struct usbpd_svid_handler *hdlr, u8 cmd,
 		rc = dp_usbpd_get_ss_lanes(pd);
 		if (rc) {
 			DP_ERR("failed to get SuperSpeed lanes\n");
+			pd->forced_disconnect=true;
 			break;
 		}
 

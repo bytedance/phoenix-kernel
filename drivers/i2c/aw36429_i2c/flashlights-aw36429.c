@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2015 MediaTek Inc.
+ * Copyright (C) 2021 ByteDance Inc.
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
@@ -1465,6 +1465,6 @@ module_init(flashlight_aw36429_init);
 module_exit(flashlight_aw36429_exit);
 #endif
 
-MODULE_LICENSE("GPL");
-MODULE_AUTHOR("Joseph <zhangzetao@awinic.com.cn>");
-MODULE_DESCRIPTION("AW Flashlight AW36429 Driver");
+MODULE_LICENSE("GPL v2");
+MODULE_AUTHOR("Jim Qiu <jim.qiu@bytedance.com>");
+MODULE_DESCRIPTION("AWINIC Flashlight AW36429 Driver");

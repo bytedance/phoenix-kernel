@@ -10,6 +10,9 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
  *
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef _LINUX_BINDER_ALLOC_H
@@ -61,7 +64,6 @@ struct binder_buffer {
 	size_t extra_buffers_size;
 	void __user *user_data;
 };
-
 /**
  * struct binder_lru_page - page object used for binder shrinker
  * @page_ptr: pointer to physical page in mmap'd space

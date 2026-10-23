@@ -6,6 +6,9 @@
  * kernel-doc documentation started by NeilBrown <neilb@cse.unsw.edu.au>
  *	-  July2000
  * bio rewrite, highmem i/o, etc, Jens Axboe <axboe@suse.de> - may 2001
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 /*
@@ -46,6 +49,10 @@
 
 #ifdef CONFIG_DEBUG_FS
 struct dentry *blk_debugfs_root;
+#endif
+
+#ifdef CONFIG_BSP_KIOIND
+#include "../drivers/bytedance/kio_indicators.h"
 #endif
 
 EXPORT_TRACEPOINT_SYMBOL_GPL(block_bio_remap);
@@ -2347,6 +2354,14 @@ generic_make_request_checks(struct bio *bio)
 
 	if (!bio_flagged(bio, BIO_TRACE_COMPLETION)) {
 		trace_block_bio_queue(q, bio);
+#ifdef CONFIG_BSP_KIOIND
+		if (kioind_on && bio->bi_disk) {
+			dev_t devt = part_devt(&bio->bi_disk->part0);
+			if (KIOIND_DEV_N != bio_time_part(devt))
+				bio->bi_Q = ktime_get_ns();
+		}
+#endif
+
 		/* Now that enqueuing has been traced, we need to trace
 		 * completion as well.
 		 */

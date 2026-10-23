@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/module.h>
@@ -20,7 +23,8 @@
 uint64_t  Fsin_boot_timestamp = 0;
 uint32_t  Fsin_gpio = 1126;
 int Fsin_gpio_irq = 0;
-int Fsin_irq_register = 0;
+atomic_t Fsin_irq_register;
+uint8_t Remove_Fsin = 0;
 uint8_t camera_streamoff_status = 0;
 #endif
 int eyetracking_led_always_on = 0;/*Modify by PICO_Driver sophia.wang for bug57941: add eyetracking led always on mode for cit test start*/
@@ -247,15 +251,12 @@ int cam_sensor_is_normal_camera(struct cam_sensor_ctrl_t *s_ctrl)
 	}
 
 	io_master_info = &s_ctrl->io_master_info;
-	if(io_master_info->cci_client->sid == 0x1a || io_master_info->cci_client->sid == 0x10)
-	{
-		return 1;
-	}
-
-	if(io_master_info->cci_client->sid == 0x35)//ov680
-	{
-		return 1;
-	}
+#ifdef __CAMERA_EDITOR__
+        //fangxiaofei@pico camera 20221211, add control type for Hal to determine I2C control type
+        if (io_master_info->cci_client->control_type == 0) {
+                return 1;
+        }
+#endif
 	return 0;
 }
 static void cam_sensor_update_req_mgr(
@@ -598,9 +599,17 @@ static int32_t cam_sensor_update_i2c_info(struct cam_cmd_i2c_info *i2c_info,
 		cci_client->retries = 3;
 		cci_client->id_map = 0;
 		cci_client->i2c_freq_mode = i2c_info->i2c_freq_mode;
+#ifdef __CAMERA_EDITOR__
+	        //fangxiaofei@pico camera 20221211, add control type for Hal to determine I2C control type
+                cci_client->control_type = i2c_info->reserved & 0xff;
+                CAM_DBG(CAM_SENSOR, " Master: %d sid: 0x%x freq_mode: %d,control_type: %d",
+                        cci_client->cci_i2c_master, i2c_info->slave_addr,
+                        i2c_info->i2c_freq_mode,i2c_info->reserved & 0xff);
+#else
 		CAM_DBG(CAM_SENSOR, " Master: %d sid: 0x%x freq_mode: %d",
 			cci_client->cci_i2c_master, i2c_info->slave_addr,
 			i2c_info->i2c_freq_mode);
+#endif
 		break;
 
 	case I2C_MASTER:
@@ -687,7 +696,7 @@ else
 		cam_set_bit(io_master_info->cci_client->sid);
 
 		//CAM_INFO(CAM_SENSOR,"sophia off out camera_streamoff_status %d sid %d",camera_streamoff_status,io_master_info->cci_client->sid);
-		msleep(200);
+		//msleep(200);
 		//CAM_INFO(CAM_SENSOR,"sophia i2c_list->op_code %d sid %d",i2c_list->op_code,io_master_info->cci_client->sid);
 	}
 
@@ -756,18 +765,17 @@ else
 			&s_ctrl->io_master_info);
 	}
 	if((io_master_info->cci_client->sid == 0x35)&&(i2c_list->i2c_settings.size == 1)&&
-	        ((i2c_list->i2c_settings.reg_setting[0].reg_addr == 0x6103)||(i2c_list->i2c_settings.reg_setting[0].reg_addr == 0x8c21)))
+	        ((i2c_list->i2c_settings.reg_setting[0].reg_addr == 0x6103)||(i2c_list->i2c_settings.reg_setting[0].reg_addr == 0x8cfb)))
 	{
 		msleep(1);
 		CAM_INFO(CAM_SENSOR,"sophia reg_addr 0x%x sid %d",i2c_list->i2c_settings.reg_setting[0].reg_addr,io_master_info->cci_client->sid);
 
 	}
-	    if((s_ctrl->io_master_info.cci_client->sid == 0x35)&&(i2c_list->i2c_settings.reg_setting[0].reg_addr == 0x6b0e))
-	    {
-			msleep(80);
-			CAM_INFO(CAM_SENSOR,"sophia sleep =======================================80ms");
-		}
-
+	else if((s_ctrl->io_master_info.cci_client->sid == 0x35)&&(i2c_list->i2c_settings.reg_setting[0].reg_addr == 0x6b0e))
+	{
+		msleep(80);
+		CAM_INFO(CAM_SENSOR,"sophia sleep =======================================80ms");
+	}
 	return rc;
 }
 
@@ -1057,7 +1065,18 @@ static ssize_t sixdof_Fsin_boottime_show(struct device *dev,
 {
 		return sprintf(buf, "%lld\n", Fsin_boot_timestamp);
 }
-static DEVICE_ATTR( sixdof_Fsin_boottime, 0664, sixdof_Fsin_boottime_show, NULL);
+static ssize_t sixdof_Fsin_boottime_store(struct device *dev,
+			struct device_attribute *attr, const char *buf, size_t count)
+{
+		int value = 0;
+		if(sscanf(buf, "%x",  &value) != 1) {
+			return -1;
+		}
+		Remove_Fsin = value;
+		CAM_INFO(CAM_SENSOR, "set Remove_Fsin value:%d",value);
+		return count;
+}
+static DEVICE_ATTR( sixdof_Fsin_boottime, 0664, sixdof_Fsin_boottime_show, sixdof_Fsin_boottime_store);
 static ssize_t sixdof_streamoff_status_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
@@ -1155,7 +1174,7 @@ int cam_sensor_match_id(struct cam_sensor_ctrl_t *s_ctrl)
 		if (sysfs_create_group(&s_ctrl->pdev->dev.kobj, &sixdof_four_cameras_attribute_group) < 0) {
 					CAM_ERR(CAM_SENSOR, "%s: create sixdof_four_cameras_attribute_group system file node failure!\n", __func__);
 		}
-		Fsin_irq_register = 0;//when do recovey Fsin_irq_register should be clear
+		atomic_set(&Fsin_irq_register, 0);//when do recovey Fsin_irq_register should be clear
 	}
 	#endif
 
@@ -1241,9 +1260,9 @@ int cam_sensor_register_irq(struct cam_sensor_ctrl_t *s_ctrl)
 	        return retval;
 	}
 
-	CAM_INFO(CAM_SENSOR,"sophia	beofore register Fsin_gpio Fsin_irq_register = %d",Fsin_irq_register);
+	CAM_INFO(CAM_SENSOR,"sophia	beofore register Fsin_gpio Fsin_irq_register = %d",atomic_read(&Fsin_irq_register));
 
-	if(Fsin_irq_register == 0)
+	if(atomic_inc_return(&Fsin_irq_register) == 1)
 	{
 		//CAM_INFO(CAM_SENSOR,"sophia	register Fsin_gpio");
 
@@ -1272,7 +1291,6 @@ int cam_sensor_register_irq(struct cam_sensor_ctrl_t *s_ctrl)
 			 }
 
 	}
-	Fsin_irq_register++;
 	return retval;
 
 }
@@ -1283,9 +1301,8 @@ int cam_sensor_unregister_irq(struct cam_sensor_ctrl_t *s_ctrl)
 		return 0;
 	}
 
-	CAM_INFO(CAM_SENSOR,"sophia	beofore unregister Fsin_gpio Fsin_irq_register = %d",Fsin_irq_register);
-	Fsin_irq_register--;
-	if(Fsin_irq_register == 0)
+	CAM_INFO(CAM_SENSOR,"sophia	beofore unregister Fsin_gpio Fsin_irq_register = %d",atomic_read(&Fsin_irq_register));
+	if(atomic_dec_return(&Fsin_irq_register) == 0)
 	{
 		if (Fsin_gpio_irq)
 		{
@@ -1466,7 +1483,10 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 		}
 
 		#ifdef NEO25_FOUR_6DOF_CAMERAS_SUPPORT
-		cam_sensor_register_irq(s_ctrl);
+		if(Remove_Fsin == 0)
+		{
+			cam_sensor_register_irq(s_ctrl);
+		}
 		#endif
 		rc = cam_sensor_power_up(s_ctrl);
 		if (rc < 0) {
@@ -1509,7 +1529,10 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 		}
 
 		#ifdef NEO25_FOUR_6DOF_CAMERAS_SUPPORT
-		cam_sensor_unregister_irq(s_ctrl);
+		if(Remove_Fsin == 0)
+		{
+			cam_sensor_unregister_irq(s_ctrl);
+		}
 		#endif
 
 		cam_sensor_release_per_frame_resource(s_ctrl);

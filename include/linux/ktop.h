@@ -57,5 +57,10 @@ extern spinlock_t ktop_d_lock;
 #endif /* CONFIG_PROC_KTOP_DEBUG_EXACT */
 #endif /* CONFIG_PROC_KTOP_DEBUG */
 
+#ifdef CONFIG_PROC_KTOP
+extern void ktop_show_by_workqueue(void);
+#else
+static inline void ktop_show_by_workqueue (void) { return; }
+#endif
 
 #endif /* _LINUX_KTOP_H */

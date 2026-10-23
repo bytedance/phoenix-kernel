@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2018-2021 The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/debugfs.h>
@@ -3428,6 +3431,8 @@ DEFINE_DEBUGFS_ATTRIBUTE(force_dc_psy_update_ops, NULL,
  */
 /*Modify by PICO_Driver gavin.zhao for bug_32041 : add 500mA charge current --start--*/
 static int pico_val = 0;
+
+#define FCC_VOTED_BY_PSENSOR	1100000
 static int disable_chg_write(void *data, u64 val)
 {
     struct smb_charger *chip = data;
@@ -3455,8 +3460,8 @@ static int disable_chg_write(void *data, u64 val)
 		dev_err(chip->dev, "Couldn't enable charging rc=%d\n", rc);
 		return rc;
 	    }
-	    vote(chip->fcc_votable, USER_DAEMON_VOTER, true, 800000);
-	    printk( KERN_ERR "psensor charge set 800ma \n");
+	    vote(chip->fcc_votable, USER_DAEMON_VOTER, true, FCC_VOTED_BY_PSENSOR);
+	    printk( KERN_ERR "psensor charge set %dma \n", FCC_VOTED_BY_PSENSOR / 1000);
     } else {
 	    printk( KERN_ERR "psensor charge set err \n");
     }
@@ -3471,6 +3476,95 @@ static int disable_chg_read(void *data, u64 *val)
 }
 DEFINE_DEBUGFS_ATTRIBUTE(disable_chg_ops,disable_chg_read,disable_chg_write, "0x%02llx\n");
 /*Modify by PICO_Driver janvan.an for task15516 : add debufs file to disable charge --end--*/
+#define OTG_CL_500		500000
+#define OTG_CL_1000		1000000
+#define OTG_CL_1500		1500000
+static int otg_current_limit_write(void *data, u64 val)
+{
+	struct smb_charger *chg = data;
+	int rc;
+
+	switch (val) {
+	case OTG_CL_500:
+		if (chg->otg_cl_ua == OTG_CL_500)
+			return 0;
+		chg->otg_cl_ua = OTG_CL_500;
+		break;
+	case OTG_CL_1000:
+		if (chg->otg_cl_ua == OTG_CL_1000)
+			return 0;
+		chg->otg_cl_ua = OTG_CL_1000;
+		break;
+	case OTG_CL_1500:
+		if (chg->otg_cl_ua == OTG_CL_1500)
+			return 0;
+		chg->otg_cl_ua = OTG_CL_1500;
+		break;
+	default:
+		pr_err("otg_current_limit_write invalid val=%llu", val);
+		return -EINVAL;
+	}
+
+	/* set OTG current limit */
+	rc = smblib_set_charge_param(chg, &chg->param.otg_cl, chg->otg_cl_ua);
+	if (rc < 0) {
+		pr_err("Couldn't set otg current limit rc=%d\n", rc);
+		return rc;
+	}
+
+	pr_err("otg_current_limit_write val=%llu otg_cl_ua=%d", val,
+			chg->otg_cl_ua);
+
+	return 0;
+}
+static int otg_current_limit_read(void *data, u64 *val)
+{
+	struct smb_charger *chg = data;
+
+	*val = chg->otg_cl_ua;
+
+	return 0;
+}
+DEFINE_DEBUGFS_ATTRIBUTE(otg_current_limit_ops, otg_current_limit_read,
+			otg_current_limit_write, "0x%02llx\n");
+
+static int otg_disable_write(void *data, u64 val)
+{
+	struct smb_charger *chg = data;
+	int rc;
+
+	if (val) {
+		pr_err("otg_disable_write invalid val=%llu", val);
+		return -EINVAL;
+	}
+
+	pr_err("disabling OTG by user\n");
+	rc = smblib_masked_write(chg, DCDC_CMD_OTG_REG, OTG_EN_BIT, 0);
+	if (rc < 0) {
+		pr_err("Couldn't disable OTG regulator rc=%d\n", rc);
+		return rc;
+	}
+
+	return 0;
+}
+static int otg_disable_read(void *data, u64 *val)
+{
+	struct smb_charger *chg = data;
+	int rc = 0;
+	u8 cmd;
+
+	rc = smblib_read(chg, DCDC_CMD_OTG_REG, &cmd);
+	if (rc < 0) {
+		pr_err("Couldn't read CMD_OTG rc=%d", rc);
+		return rc;
+	}
+
+	*val = (cmd & OTG_EN_BIT) ? 1 : 0;
+	return 0;
+}
+DEFINE_DEBUGFS_ATTRIBUTE(otg_disable_ops, otg_disable_read,
+			otg_disable_write, "0x%02llx\n");
+
 static void smb5_create_debugfs(struct smb5 *chip)
 {
 	struct dentry *file;
@@ -3515,6 +3609,17 @@ static void smb5_create_debugfs(struct smb5 *chip)
 		pr_err("Couldn't create disable chg file rc=%ld\n",
 			(long)file);
 /*Modify by PICO_Driver janvan.an for task15516 : add debufs file to disable charge --end--*/
+	file = debugfs_create_file("otg_current_limit", S_IRUGO | S_IWUGO,
+			    chip->dfs_root, chip, &otg_current_limit_ops);
+	if (IS_ERR_OR_NULL(file))
+		pr_err("Couldn't create otg_current_limit file rc=%ld\n",
+			(long)file);
+
+	file = debugfs_create_file("otg_disable", S_IRUGO | S_IWUGO,
+			    chip->dfs_root, chip, &otg_disable_ops);
+	if (IS_ERR_OR_NULL(file))
+		pr_err("Couldn't create otg_disable file rc=%ld\n",
+			(long)file);
 }
 
 #else

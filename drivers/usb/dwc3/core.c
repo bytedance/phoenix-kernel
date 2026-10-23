@@ -6,6 +6,9 @@
  *
  * Authors: Felipe Balbi <balbi@ti.com>,
  *	    Sebastian Andrzej Siewior <bigeasy@linutronix.de>
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/clk.h>
@@ -32,6 +35,10 @@
 #include <linux/usb/of.h>
 #include <linux/usb/otg.h>
 #include <linux/irq.h>
+
+#include <linux/sched.h>
+#include <linux/types.h>
+#include <uapi/linux/sched/types.h>
 
 #include "core.h"
 #include "gadget.h"
@@ -1436,6 +1443,7 @@ static int dwc3_probe(struct platform_device *pdev)
 	void __iomem		*regs;
 	int			irq;
 	char			dma_ipc_log_ctx_name[40];
+	struct sched_param      param;
 
 	if (count >= DWC_CTRL_COUNT) {
 		dev_err(dev, "Err dwc instance %d >= %d available\n",
@@ -1499,6 +1507,19 @@ static int dwc3_probe(struct platform_device *pdev)
 	}
 
 	INIT_WORK(&dwc->bh_work, dwc3_bh_work);
+
+	/* use worker_thread to run as RT thread */
+	kthread_init_worker(&dwc->worker);
+	dwc->worker_thread = kthread_run(kthread_worker_fn,&dwc->worker, "dwc_%s", dev_name(dwc->dev));
+	if (IS_ERR(dwc->worker_thread)) {
+		pr_err("usb: failed to start usb thread\n");
+	} else {
+		param.sched_priority = 1;
+		sched_setscheduler(dwc->worker_thread, SCHED_FIFO, &param);
+	}
+
+	kthread_init_work(&dwc->bh_kwork, dwc3_bh_kwork);
+
 	dwc->regs	= regs;
 	dwc->regs_size	= resource_size(&dwc_res);
 

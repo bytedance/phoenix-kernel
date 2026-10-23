@@ -1,0 +1,6 @@
+config BSP_TRACE
+	tristate "bsp tracepoint"
+	default y
+	---help---
+		This define for bsp tracepoint
+		default Y.

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/init.h>
@@ -12,6 +15,11 @@
 #include "cam_sync_util.h"
 #include "cam_debug_util.h"
 #include "cam_common_util.h"
+
+#ifdef __CAMERA_EDITOR__
+/*added by liubo@pico 20221128, add pico bridge*/
+#include "cam_subdevice_hub.h"
+#endif
 
 #ifdef CONFIG_MSM_GLOBAL_SYNX
 #include <synx_api.h>
@@ -686,6 +694,15 @@ static int cam_sync_handle_register_user_payload(
 	return 0;
 }
 
+#ifdef __CAMERA_EDITOR__
+int bridge_cam_sync_handle_register_user_payload(
+	struct cam_private_ioctl_arg *k_ioctl)
+{
+	int result;
+	result = cam_sync_handle_register_user_payload(k_ioctl);
+	return result;
+}
+#endif
 static int cam_sync_handle_deregister_user_payload(
 	struct cam_private_ioctl_arg *k_ioctl)
 {
@@ -1099,6 +1116,10 @@ static int cam_sync_probe(struct platform_device *pdev)
 	memset(&sync_dev->bitmap, 0, sizeof(sync_dev->bitmap));
 	bitmap_zero(sync_dev->bitmap, CAM_SYNC_MAX_OBJS);
 
+#ifdef __CAMERA_EDITOR__
+	/*added by liubo@pico 20221128, add pico bridge, handle video device register*/
+	cam_device_hub_handle_video_device_register(sync_dev->vdev, &sync_dev->cam_device_hub_private);
+#endif
 	/*
 	 * We treat zero as invalid handle, so we will keep the 0th bit set
 	 * always
@@ -1123,6 +1144,10 @@ static int cam_sync_probe(struct platform_device *pdev)
 	return rc;
 
 v4l2_fail:
+#ifdef __CAMERA_EDITOR__
+	/*added by liubo@pico 20221128, add pico bridge, handle video device unregister*/
+	cam_device_hub_handle_video_device_unregister(sync_dev->vdev);
+#endif
 	v4l2_device_unregister(sync_dev->vdev->v4l2_dev);
 register_fail:
 	cam_sync_media_controller_cleanup(sync_dev);
@@ -1136,6 +1161,10 @@ vdev_fail:
 
 static int cam_sync_remove(struct platform_device *pdev)
 {
+#ifdef __CAMERA_EDITOR__
+	/*added by liubo@pico 20221128, add pico bridge, handle video device unregister*/
+	cam_device_hub_handle_video_device_unregister(sync_dev->vdev);
+#endif
 	v4l2_device_unregister(sync_dev->vdev->v4l2_dev);
 	cam_sync_media_controller_cleanup(sync_dev);
 	video_device_release(sync_dev->vdev);

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2019, The Linux Foundataion. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/io.h>
@@ -94,6 +97,20 @@ const char *cam_get_module_name(unsigned int module_id)
 	case CAM_CUSTOM:
 		name = "CAM-CUSTOM";
 		break;
+#ifdef __CAMERA_EDITOR__
+	case CAM_BRIDGE:
+		name = "CAM-BRIDGE";
+		break;
+	case CAM_BRIDGE_SUB:
+		name = "CAM-BRIDGE-SUB";
+		break;
+	case CAM_HUB:
+		name = "CAM-HUB";
+		break;
+	case CAM_MEMENTO:
+		name = "CAM-MEMENTO";
+		break;
+#endif
 	default:
 		name = "CAM";
 		break;

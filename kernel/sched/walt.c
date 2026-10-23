@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/syscore_ops.h>
@@ -15,7 +18,6 @@
 #include <trace/events/sched.h>
 
 #include <linux/ktop.h>
-
 const char *task_event_names[] = {"PUT_PREV_TASK", "PICK_NEXT_TASK",
 				  "TASK_WAKE", "TASK_MIGRATE", "TASK_UPDATE",
 				"IRQ_UPDATE"};
@@ -231,11 +233,23 @@ void fixup_walt_sched_stats_common(struct rq *rq, struct task_struct *p,
 			      p->ravg.demand_scaled;
 	s64 pred_demand_delta = (s64)updated_pred_demand_scaled -
 				p->ravg.pred_demand_scaled;
-
 	fixup_cumulative_runnable_avg(&rq->walt_stats, task_load_delta,
 				      pred_demand_delta);
 
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	if (unlikely(p->se.soft_migrate))
+	{
+		fixup_cumulative_runnable_avg_cpusetpromotion(&rq->walt_stats, task_load_delta);
+	}
+#endif
+
 	walt_fixup_cum_window_demand(rq, task_load_delta);
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	if (unlikely(p->se.soft_migrate))
+	{
+		walt_fixup_cum_window_demand_cpusetpromotion(rq, task_load_delta);
+	}
+#endif
 }
 
 /*
@@ -304,6 +318,10 @@ update_window_start(struct rq *rq, u64 wallclock, int event)
 
 	rq->cum_window_demand_scaled =
 			rq->walt_stats.cumulative_runnable_avg_scaled;
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	rq->cum_window_demand_scaled_cpusetpromotion =
+			rq->walt_stats.cumulative_runnable_avg_scaled_cpusetpromotion;//yangyu
+#endif
 	rq->prev_window_size = sched_ravg_window;
 
 	return old_window_start;
@@ -926,7 +944,18 @@ void fixup_busy_time(struct task_struct *p, int new_cpu)
 				       src_rq->window_start) {
 		walt_fixup_cum_window_demand(src_rq,
 					     -(s64)p->ravg.demand_scaled);
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+		if (unlikely(p->se.soft_migrate)) {
+			walt_fixup_cum_window_demand_cpusetpromotion(src_rq,
+					     -(s64)p->ravg.demand_scaled);
+		}
+#endif
 		walt_fixup_cum_window_demand(dest_rq, p->ravg.demand_scaled);
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+		if (unlikely(p->se.soft_migrate)) {
+			walt_fixup_cum_window_demand_cpusetpromotion(dest_rq, p->ravg.demand_scaled);
+		}
+#endif
 	}
 
 	new_task = is_new_task(p);
@@ -1875,7 +1904,16 @@ static void update_history(struct rq *rq, struct task_struct *p,
 			p->sched_class->fixup_walt_sched_stats(rq, p,
 					demand_scaled, pred_demand_scaled);
 		else if (rq->curr == p)
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+		{
 			walt_fixup_cum_window_demand(rq, demand_scaled);
+			if (unlikely(p->se.soft_migrate)) {
+				walt_fixup_cum_window_demand_cpusetpromotion(rq, demand_scaled);
+			}
+		}
+#else
+			walt_fixup_cum_window_demand(rq, demand_scaled);
+#endif
 	}
 
 	p->ravg.demand = demand;
@@ -3633,6 +3671,9 @@ void walt_sched_init_rq(struct rq *rq)
 	cpumask_set_cpu(cpu_of(rq), &rq->freq_domain_cpumask);
 
 	rq->walt_stats.cumulative_runnable_avg_scaled = 0;
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	rq->walt_stats.cumulative_runnable_avg_scaled_cpusetpromotion = 0;
+#endif
 	rq->prev_window_size = sched_ravg_window;
 	rq->window_start = 0;
 	rq->walt_stats.nr_big_tasks = 0;
@@ -3671,6 +3712,9 @@ void walt_sched_init_rq(struct rq *rq)
 		clear_top_tasks_bitmap(rq->top_tasks_bitmap[j]);
 	}
 	rq->cum_window_demand_scaled = 0;
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	rq->cum_window_demand_scaled_cpusetpromotion = 0;
+#endif
 	rq->notif_pending = false;
 }
 

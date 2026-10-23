@@ -11,6 +11,9 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
  *
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/atomic.h>
@@ -520,6 +523,150 @@ static void update_io_stats_uid_locked(struct uid_entry *uid_entry)
 	compute_io_uid_tasks(uid_entry);
 }
 
+#ifdef CONFIG_BSP_KIOIND
+#include "../../drivers/bytedance/kio_indicators.h"
+
+#if 0
+/* show every pid of the uid */
+static void kio_task_io(struct uid_entry *uid_entry)
+{
+	struct task_entry *task_entry;
+	unsigned long bkt_task;
+
+	hash_for_each(uid_entry->task_entries, bkt_task, task_entry, hash) {
+		/* Separated by comma because space exists in task comm */
+		printk("task,%s,%lu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu\n",
+			task_entry->comm,
+			(unsigned long)task_entry->pid,
+			task_entry->io[UID_STATE_FOREGROUND].rchar,
+			task_entry->io[UID_STATE_FOREGROUND].wchar,
+			task_entry->io[UID_STATE_FOREGROUND].read_bytes,
+			task_entry->io[UID_STATE_FOREGROUND].write_bytes,
+			task_entry->io[UID_STATE_BACKGROUND].rchar,
+			task_entry->io[UID_STATE_BACKGROUND].wchar,
+			task_entry->io[UID_STATE_BACKGROUND].read_bytes,
+			task_entry->io[UID_STATE_BACKGROUND].write_bytes,
+			task_entry->io[UID_STATE_FOREGROUND].fsync,
+			task_entry->io[UID_STATE_BACKGROUND].fsync);
+	}
+}
+#endif
+
+DECLARE_HASHTABLE(hash_table_prev, UID_HASH_BITS);
+int kio_uid_io(void)
+{
+	struct uid_entry *now;
+	struct uid_io *prev, *p;
+	unsigned long bkt;
+	struct uid_io *top[TOP_UID_IO] = {NULL};
+	int i = 0, j = 0, min = 0;
+
+	if (!kioind_on)
+		return 0;
+
+	rt_mutex_lock(&uid_lock);
+
+	/* 1. Firstly, statisic of current uid io */
+	update_io_stats_all_locked();
+
+	hash_for_each(hash_table, bkt, now, hash) {
+		p = NULL;
+		hash_for_each_possible(hash_table_prev, prev, hash, now->uid) {
+			if (now->uid != prev->uid)
+				continue;
+
+			/* 2. found uid in hash_table_prev, and calcuate delta: */
+			prev->delta_frb = now->io[UID_STATE_FOREGROUND].read_bytes - prev->frb;
+			prev->delta_fwb = now->io[UID_STATE_FOREGROUND].write_bytes - prev->fwb;
+			prev->delta_brb = now->io[UID_STATE_BACKGROUND].read_bytes - prev->brb;
+			prev->delta_bwb = now->io[UID_STATE_BACKGROUND].write_bytes - prev->bwb;
+			prev->delta = prev->delta_frb + prev->delta_fwb + prev->delta_brb + prev->delta_bwb;
+
+			/* 3. stats topN minimum: */
+			if (i < TOP_UID_IO) {
+				top[i] = prev;
+				if (prev->delta < top[min]->delta)
+					min = i;
+			} else {
+				if (prev->delta > top[min]->delta) {
+					top[min] = prev;
+					for (j=0; j<TOP_UID_IO; j++) {
+						if (top[j]->delta < top[min]->delta)
+							min = j;
+					}
+				}
+			}
+			i++;
+
+			/* 4. update uid_io stats in hash_table_prev: */
+			prev->frb = now->io[UID_STATE_FOREGROUND].read_bytes;
+			prev->fwb = now->io[UID_STATE_FOREGROUND].write_bytes;
+			prev->brb = now->io[UID_STATE_BACKGROUND].read_bytes;
+			prev->bwb = now->io[UID_STATE_BACKGROUND].write_bytes;
+
+			p = prev;
+		}
+
+		if (p)
+			continue;
+
+		/* 5. not found in hash_table_prev, then add the new uid to it: */
+		p = kzalloc(sizeof(struct uid_io), GFP_ATOMIC);
+		if (!p)
+			continue;
+
+		p->uid = now->uid;
+		p->frb = now->io[UID_STATE_FOREGROUND].read_bytes;
+		p->fwb = now->io[UID_STATE_FOREGROUND].write_bytes;
+		p->brb = now->io[UID_STATE_BACKGROUND].read_bytes;
+		p->bwb = now->io[UID_STATE_BACKGROUND].write_bytes;
+
+		hash_add(hash_table_prev, &p->hash, p->uid);
+
+		/* ToDo: 6. for uid 0 and uid 1000, we want to know the top pid: */
+		//if (0 == uid || 1000 == uid)
+		//	kio_task_io(uid_entry);
+	}
+
+	rt_mutex_unlock(&uid_lock);
+
+	/* sort TopN: */
+	for (i=0; i<TOP_UID_IO; i++) {
+		for (j=0; j<TOP_UID_IO-i-1; j++) {
+			if (top[j] && top[j+1] && top[j]->delta < top[j+1]->delta) {
+				p = top[j+1];
+				top[j+1] = top[j];
+				top[j] = p;
+			}
+		}
+	}
+
+	/* fill struct kioind: */
+	for (j=0; j<TOP_UID_IO; j++) {
+		if (top[j]) {
+			kioind.top[j].uid = top[j]->uid;
+			kioind.top[j].delta = top[j]->delta;
+			kioind.top[j].delta_frb = top[j]->delta_frb;
+			kioind.top[j].delta_fwb = top[j]->delta_fwb;
+			kioind.top[j].delta_brb = top[j]->delta_brb;
+			kioind.top[j].delta_bwb = top[j]->delta_bwb;
+			kioind.top[j].frb = top[j]->frb;
+			kioind.top[j].fwb = top[j]->fwb;
+			kioind.top[j].brb = top[j]->brb;
+			kioind.top[j].bwb = top[j]->bwb;
+		}
+	}
+
+	return 0;
+}
+
+void kio_uid_io_init(void)
+{
+	hash_init(hash_table);
+	hash_init(hash_table_prev);
+}
+
+#endif
 
 static int uid_io_show(struct seq_file *m, void *v)
 {

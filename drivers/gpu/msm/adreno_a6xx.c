@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/firmware.h>
@@ -15,6 +18,9 @@
 #include "adreno_pm4types.h"
 #include "adreno_trace.h"
 #include "kgsl_trace.h"
+
+#define KGSL_ONLINE_TAP_ENABLED
+#include "kgsl_online_tap.h"
 
 /* IFPC & Preemption static powerup restore list */
 static u32 a6xx_pwrup_reglist[] = {
@@ -88,10 +94,15 @@ static u32 a6xx_ifpc_pwrup_reglist[] = {
 	A6XX_CP_AHB_CNTL,
 };
 
-/* a620 and a650 need to program A6XX_CP_PROTECT_REG_47 for the infinite span */
+/* Applicable to a620 and a650 */
 static u32 a650_pwrup_reglist[] = {
 	A6XX_RBBM_GBIF_CLIENT_QOS_CNTL,
-	A6XX_CP_PROTECT_REG + 47,
+	A6XX_CP_PROTECT_REG + 47, /* Programmed for infinite span */
+	A6XX_TPL1_BICUBIC_WEIGHTS_TABLE_0,
+	A6XX_TPL1_BICUBIC_WEIGHTS_TABLE_1,
+	A6XX_TPL1_BICUBIC_WEIGHTS_TABLE_2,
+	A6XX_TPL1_BICUBIC_WEIGHTS_TABLE_3,
+	A6XX_TPL1_BICUBIC_WEIGHTS_TABLE_4,
 };
 
 /* Applicable to a640 and a680 */
@@ -158,6 +169,8 @@ static void a6xx_init(struct adreno_device *adreno_dev)
 	kgsl_allocate_global(device, &adreno_dev->pwrup_reglist,
 		PAGE_SIZE, 0, KGSL_MEMDESC_CONTIG | KGSL_MEMDESC_PRIVILEGED,
 		"powerup_register_list");
+
+	kgsl_online_tap_init(device);
 }
 
 static void a6xx_protect_init(struct adreno_device *adreno_dev)
@@ -1129,6 +1142,8 @@ static int a6xx_reset(struct kgsl_device *device, int fault)
 	if (!atomic_read(&device->active_cnt))
 		kgsl_pwrctrl_change_state(device, KGSL_STATE_SLUMBER);
 
+	kgsl_online_tap_accu(stat.e_hw_reset);
+
 	return 0;
 }
 
@@ -1171,6 +1186,7 @@ static void a6xx_cp_hw_err_callback(struct adreno_device *adreno_dev, int bit)
 		dev_crit_ratelimited(device->dev,
 			"CP Illegal instruction error\n");
 
+	kgsl_online_tap_accu(stat.e_cp_error);
 }
 
 static void a6xx_err_callback(struct adreno_device *adreno_dev, int bit)
@@ -1203,6 +1219,8 @@ static void a6xx_err_callback(struct adreno_device *adreno_dev, int bit)
 		dev_crit_ratelimited(device->dev, "Unknown interrupt %d\n",
 					bit);
 	}
+
+	kgsl_online_tap_accu(stat.e_hw_error);
 }
 
 /*
@@ -1307,16 +1325,16 @@ static const char *a6xx_fault_block_uche(struct kgsl_device *device,
 	 * gdsc will fail during the reset. So to avoid blocking here, try to
 	 * lock device mutex and return if it fails.
 	 */
-	if (!mutex_trylock(&device->mutex))
+	if (!rt_mutex_trylock(&device->lock))
 		return "UCHE";
 
 	if (!kgsl_state_is_awake(device)) {
-		mutex_unlock(&device->mutex);
+		rt_mutex_unlock(&device->lock);
 		return "UCHE";
 	}
 
 	kgsl_regread(device, A6XX_UCHE_CLIENT_PF, &uche_client_id);
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	/* Ignore the value if the gpu is in IFPC */
 	if (uche_client_id == SCOOBYDOO)

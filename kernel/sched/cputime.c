@@ -1,9 +1,13 @@
 /*
  * Simple CPU accounting cgroup controller
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #include <linux/cpufreq_times.h>
 #include "sched.h"
 #include "walt.h"
+#include <linux/sched_metrics.h>
 
 #ifdef CONFIG_IRQ_TIME_ACCOUNTING
 
@@ -44,6 +48,11 @@ static void irqtime_account_delta(struct irqtime *irqtime, u64 delta,
 	u64_stats_update_end(&irqtime->sync);
 }
 
+#ifdef CONFIG_PROC_SCHED_METRICS
+DECLARE_PER_CPU(struct sched_metrics_t, sched_metrics_data);
+extern struct static_key_true sched_metrics_enable;
+#endif
+
 /*
  * Called before incrementing preempt_count on {soft,}irq_enter
  * and before decrementing preempt_count on {soft,}irq_exit.
@@ -74,8 +83,15 @@ void irqtime_account_irq(struct task_struct *curr)
 	 * in that case, so as not to confuse scheduler with a special task
 	 * that do not consume any time, but still wants to run.
 	 */
-	if (hardirq_count())
+	if (hardirq_count()) {
 		irqtime_account_delta(irqtime, delta, CPUTIME_IRQ);
+#ifdef CONFIG_PROC_SCHED_METRICS
+		if (static_branch_likely(&sched_metrics_enable)) {
+			irqtime_histogram_data_store(this_cpu_ptr(&sched_metrics_data)->array, delta);
+		}
+#endif
+	}
+
 	else if (in_serving_softirq() && curr != this_cpu_ksoftirqd())
 		irqtime_account_delta(irqtime, delta, CPUTIME_SOFTIRQ);
 #ifdef CONFIG_SCHED_WALT

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2018-2020 The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #define pr_fmt(fmt)	"FG: %s: " fmt, __func__
@@ -192,12 +195,16 @@
 #define VOLTAGE_PRED_v2_OFFSET		0
 #define BATT_SOC_v2_WORD		455
 #define BATT_SOC_v2_OFFSET		0
+#define CUTOFF_SOC_WORD			459
+#define CUTOFF_SOC_OFFSET		0
 #define FULL_SOC_v2_WORD		461
 #define FULL_SOC_v2_OFFSET		0
 #define CC_SOC_SW_v2_WORD		464
 #define CC_SOC_SW_v2_OFFSET		0
 #define CC_SOC_v2_WORD			466
 #define CC_SOC_v2_OFFSET		0
+#define SYSTEM_SOC_WORD			468
+#define SYSTEM_SOC_OFFSET		0
 #define MONOTONIC_SOC_v2_WORD		469
 #define MONOTONIC_SOC_v2_OFFSET		0
 #define FIRST_LOG_CURRENT_v2_WORD	471
@@ -481,8 +488,12 @@ static struct fg_sram_param pm8150b_v2_sram_params[] = {
 		NULL, NULL),
 	PARAM(BATT_SOC, BATT_SOC_v2_WORD, BATT_SOC_v2_OFFSET, 4, 1, 1, 0, NULL,
 		fg_decode_default),
+	PARAM(CUTOFF_SOC, CUTOFF_SOC_WORD, CUTOFF_SOC_OFFSET, 2, 1, 1, 0, NULL,
+		fg_decode_default),
 	PARAM(FULL_SOC, FULL_SOC_v2_WORD, FULL_SOC_v2_OFFSET, 2, 1, 1, 0,
 		fg_encode_default, fg_decode_default),
+	PARAM(SYSTEM_SOC, SYSTEM_SOC_WORD, SYSTEM_SOC_OFFSET, 2, 1, 1, 0, NULL,
+		fg_decode_default),
 	PARAM(MONOTONIC_SOC, MONOTONIC_SOC_v2_WORD, MONOTONIC_SOC_v2_OFFSET, 2,
 		1, 1, 0, NULL, fg_decode_default),
 	PARAM(VOLTAGE_PRED, VOLTAGE_PRED_v2_WORD, VOLTAGE_PRED_v2_OFFSET, 2,
@@ -4487,6 +4498,37 @@ static int fg_psy_get_property(struct power_supply *psy,
 		/* Show it in centi-percentage */
 		pval->intval = div_s64((int64_t)val * 10000,  CC_SOC_30BIT);
 		break;
+	case POWER_SUPPLY_PROP_BATT_SOC:
+		rc = fg_get_sram_prop(&chip->fg, FG_SRAM_BATT_SOC, &val);
+		if (rc < 0) {
+			pr_err("Error in getting BATT_SOC, rc=%d\n", rc);
+			return rc;
+		}
+		/* Show it in centi-percentage */
+		val = div_u64((uint64_t)val, 0xFFFF);
+		pval->intval = div_u64((uint32_t)val * 10000, 0xFFFF);
+		break;
+	case POWER_SUPPLY_PROP_SYSTEM_SOC:
+		rc = fg_get_sram_prop(&chip->fg, FG_SRAM_SYSTEM_SOC, &val);
+		if (rc < 0) {
+			pr_err("Error in getting SYSTEM_SOC, rc=%d\n", rc);
+			return rc;
+		}
+		/* Show it in centi-percentage */
+		pval->intval = div_u64((uint32_t)val * 10000, 0xFFFF);
+		break;
+	case POWER_SUPPLY_PROP_CUTOFF_SOC:
+		rc = fg_get_sram_prop(&chip->fg, FG_SRAM_CUTOFF_SOC, &val);
+		if (rc < 0) {
+			pr_err("Error in getting CUTOFF_SOC, rc=%d\n", rc);
+			return rc;
+		}
+		/* Show it in centi-percentage */
+		pval->intval = div_u64((uint32_t)val * 10000, 0xFFFF);
+		break;
+	case POWER_SUPPLY_PROP_VOLTAGE_PRED:
+		rc = fg_get_sram_prop(&chip->fg, FG_SRAM_VOLTAGE_PRED, &pval->intval);
+		break;
 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
 		if (fg->battery_missing)
 			pval->intval = 3700000;
@@ -4733,6 +4775,10 @@ static enum power_supply_property fg_psy_props[] = {
 	POWER_SUPPLY_PROP_REAL_CAPACITY,
 	POWER_SUPPLY_PROP_CAPACITY_RAW,
 	POWER_SUPPLY_PROP_CC_SOC,
+	POWER_SUPPLY_PROP_BATT_SOC,
+	POWER_SUPPLY_PROP_SYSTEM_SOC,
+	POWER_SUPPLY_PROP_CUTOFF_SOC,
+	POWER_SUPPLY_PROP_VOLTAGE_PRED,
 	POWER_SUPPLY_PROP_TEMP,
 	POWER_SUPPLY_PROP_VOLTAGE_NOW,
 	POWER_SUPPLY_PROP_VOLTAGE_OCV,

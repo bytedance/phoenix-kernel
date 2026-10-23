@@ -3,6 +3,9 @@
 /* Copyright (c) 2012-2020, The Linux Foundation. All rights reserved.
  * Copyright (C) 2006-2007 Adam Belay <abelay@novell.com>
  * Copyright (C) 2009 Intel Corporation
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #define pr_fmt(fmt) "%s: " fmt, KBUILD_MODNAME
@@ -43,6 +46,7 @@
 #include "../clk/clk.h"
 #define CREATE_TRACE_POINTS
 #include <trace/events/trace_msm_low_power.h>
+#include <drm/drm_panel.h>
 
 #define SCLK_HZ (32768)
 #define PSCI_POWER_STATE(reset) (reset << 30)
@@ -648,6 +652,9 @@ static void clear_predict_history(void)
 
 static void update_history(struct cpuidle_device *dev, int idx);
 
+static bool screen_on_now = 1;
+module_param_named(screen_on_now, screen_on_now, bool, 0664);
+
 static inline bool lpm_disallowed(s64 sleep_us, int cpu, struct lpm_cpu *pm_cpu)
 {
 	uint64_t bias_time = 0;
@@ -655,7 +662,7 @@ static inline bool lpm_disallowed(s64 sleep_us, int cpu, struct lpm_cpu *pm_cpu)
 	if (cpu_isolated(cpu))
 		goto out;
 
-	if (sleep_disabled)
+	if ((cpumask_test_cpu(cpu, &pm_cpu->disallowed_cpus) && screen_on_now) || sleep_disabled)
 		return true;
 
 	bias_time = sched_lpm_disallowed_time(cpu);
@@ -1767,6 +1774,42 @@ static const struct platform_s2idle_ops lpm_s2idle_ops = {
 	.restore = lpm_suspend_wake,
 };
 
+static int screen_state_chg_callback(struct notifier_block *nb,
+		unsigned long val, void *data)
+{
+	struct drm_panel_notifier *evdata = data;
+	unsigned int blank;
+
+	if (!evdata)
+		return 0;
+
+	if (val != DRM_PANEL_EVENT_BLANK)
+		return 0;
+
+	if (evdata->data) {
+		blank = *(int *) (evdata->data);
+		switch (blank) {
+			case DRM_PANEL_BLANK_POWERDOWN:
+				screen_on_now = 0;
+				pr_info("screen power off");
+				break;
+
+			case DRM_PANEL_BLANK_UNBLANK:
+				screen_on_now = 1;
+				pr_info("screen power on");
+				break;
+			default:
+				break;
+		}
+	}
+	return 0;
+}
+
+struct drm_panel *lpm_active_panel;
+static struct notifier_block screen_noti_block = {
+       .notifier_call = screen_state_chg_callback,
+};
+
 static int lpm_probe(struct platform_device *pdev)
 {
 	int ret;
@@ -1787,6 +1830,12 @@ static int lpm_probe(struct platform_device *pdev)
 
 	if (print_parsed_dt)
 		cluster_dt_walkthrough(lpm_root_node);
+
+	if (lpm_active_panel) {
+		drm_panel_notifier_register(lpm_active_panel,
+				&screen_noti_block);
+		pr_info("lpm screen on/off notifier register successfully\n");
+	}
 
 	/*
 	 * Register hotplug notifier before broadcast time to ensure there

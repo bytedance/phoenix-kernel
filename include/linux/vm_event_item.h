@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+// This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+// affiliates on 2022/10/15
 #ifndef VM_EVENT_ITEM_H_INCLUDED
 #define VM_EVENT_ITEM_H_INCLUDED
 
@@ -115,6 +117,9 @@ enum vm_event_item { PGPGIN, PGPGOUT, PGPGOUTCLEAN, PSWPIN, PSWPOUT,
 		SPECULATIVE_PGFAULT_FILE,
 #endif
 		STORAGE_SWAP_OUT,
+#ifdef CONFIG_GRAPHIC_SWAP
+		GRAPHIC_SWAP_OUT,
+#endif
 		NR_VM_EVENT_ITEMS
 };
 

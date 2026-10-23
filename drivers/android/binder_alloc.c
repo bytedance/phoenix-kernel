@@ -13,6 +13,9 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
  *
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
@@ -384,11 +387,12 @@ static struct binder_buffer *binder_alloc_new_buf_locked(
 				alloc->pid, extra_buffers_size);
 		return ERR_PTR(-EINVAL);
 	}
+
 	if (is_async &&
 	    alloc->free_async_space < size + sizeof(struct binder_buffer)) {
-		binder_alloc_debug(BINDER_DEBUG_BUFFER_ALLOC,
-			     "%d: binder_alloc_buf size %zd failed, no async space left\n",
-			      alloc->pid, size);
+        binder_alloc_debug(BINDER_DEBUG_USER_ERROR,
+                 "%d: binder_alloc_buf size %zd failed, no async space left\n",
+                  alloc->pid, size);
 		return ERR_PTR(-ENOSPC);
 	}
 
@@ -424,8 +428,9 @@ static struct binder_buffer *binder_alloc_new_buf_locked(
 			buffer_size = binder_alloc_buffer_size(alloc, buffer);
 			allocated_buffers++;
 			total_alloc_size += buffer_size;
-			if (buffer_size > largest_alloc_size)
+			if (buffer_size > largest_alloc_size){
 				largest_alloc_size = buffer_size;
+			}
 		}
 		for (n = rb_first(&alloc->free_buffers); n != NULL;
 		     n = rb_next(n)) {
@@ -436,14 +441,12 @@ static struct binder_buffer *binder_alloc_new_buf_locked(
 			if (buffer_size > largest_free_size)
 				largest_free_size = buffer_size;
 		}
-		binder_alloc_debug(BINDER_DEBUG_USER_ERROR,
-				   "%d: binder_alloc_buf size %zd failed, no address space\n",
-				   alloc->pid, size);
-		binder_alloc_debug(BINDER_DEBUG_USER_ERROR,
-				   "allocated: %zd (num: %zd largest: %zd), free: %zd (num: %zd largest: %zd)\n",
-				   total_alloc_size, allocated_buffers,
-				   largest_alloc_size, total_free_size,
-				   free_buffers, largest_free_size);
+
+		pr_err("%d: binder_alloc_buf size %zd failed, no address space\n",
+				 alloc->pid, size);
+		pr_err("allocated: %zd (num: %zd largest: %zd), free: %zd (num: %zd largest: %zd)\n",
+					total_alloc_size, allocated_buffers, largest_alloc_size,
+					total_free_size, free_buffers, largest_free_size);
 		return ERR_PTR(-ENOSPC);
 	}
 	if (n == NULL) {
@@ -806,11 +809,11 @@ void binder_alloc_deferred_release(struct binder_alloc *alloc)
 static void print_binder_buffer(struct seq_file *m, const char *prefix,
 				struct binder_buffer *buffer)
 {
-	seq_printf(m, "%s %d: %pK size %zd:%zd:%zd %s\n",
-		   prefix, buffer->debug_id, buffer->user_data,
-		   buffer->data_size, buffer->offsets_size,
-		   buffer->extra_buffers_size,
-		   buffer->transaction ? "active" : "delivered");
+    seq_printf(m, "%s %d: %pK size %zd:%zd:%zd %s\n",
+           prefix, buffer->debug_id, buffer->user_data,
+           buffer->data_size, buffer->offsets_size,
+           buffer->extra_buffers_size,
+           buffer->transaction ? "active" : "delivered");
 }
 
 /**
@@ -858,7 +861,7 @@ void binder_alloc_print_pages(struct seq_file *m,
 			lru++;
 	}
 	mutex_unlock(&alloc->mutex);
-	seq_printf(m, "  pages: %d:%d:%d\n", active, lru, free);
+	seq_printf(m, "  pages: active %d: lru %d: free %d\n", active, lru, free);
 	seq_printf(m, "  pages high watermark: %zu\n", alloc->pages_high);
 }
 
@@ -1184,4 +1187,3 @@ void binder_alloc_copy_from_buffer(struct binder_alloc *alloc,
 	binder_alloc_do_buffer_copy(alloc, false, buffer, buffer_offset,
 				    dest, bytes);
 }
-

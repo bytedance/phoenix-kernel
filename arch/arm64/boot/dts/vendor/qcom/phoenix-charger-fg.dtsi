@@ -1,0 +1,50 @@
+
+&kona_mtp_batterydata {
+	#include "fg-gen4-batterydata-pico-6070mah.dtsi"
+	#include "fg-gen4-batterydata-fpr-50k-5300mah.dtsi"
+	#include "fg-gen4-batterydata-fpr-80k-5300mah.dtsi"
+	#include "fg-gen4-batterydata-fpr-100k-5300mah.dtsi"
+	#include "fg-gen4-batterydata-fpr-220k-5300mah.dtsi"
+};
+
+&pm8150b_charger {
+	status = "ok";
+	/delete-property/ qcom,five-pin-battery;
+	// qcom,disable-suspend-on-collapse;
+	qcom,chg-term-current-ma = <(-200)>;
+	qcom,otg-cl-ua = <1500000>; // OTG current limit
+	// qcom,float-option = <1>;
+	// qcom,lpd-disable
+	qcom,hvdcp3-max-icl-ua = <2100000>;
+};
+
+&pm8150b_fg {
+	status = "ok";
+	qcom,fg-sys-term-current = <(-250)>;
+	// qcom,fg-cutoff-voltage = <3500>;
+	// qcom,fg-empty-voltage = <3100>;
+	qcom,fg-force-load-profile;
+	// qcom,fg-rconn-uohms = <24000>;
+};
+
+&qupv3_se15_i2c {
+	halo,hl6111r@25 {
+		status = "disabled";
+	};
+};
+
+&smb1390 {
+	status = "disabled";
+};
+
+&smb1390_charger {
+	status = "disabled";
+};
+
+&smb1390_slave {
+	status = "disabled";
+};
+
+&smb1390_slave_charger {
+	status = "disabled";
+};

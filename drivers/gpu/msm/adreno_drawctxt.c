@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2002,2007-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/debugfs.h>
@@ -153,7 +156,7 @@ int adreno_drawctxt_wait(struct adreno_device *adreno_dev,
 	trace_adreno_drawctxt_wait_start(-1, context->id, timestamp);
 
 	ret = kgsl_add_event(device, &context->events, timestamp,
-		wait_callback, (void *) drawctxt);
+		wait_callback, (void *) drawctxt, true);
 	if (ret)
 		goto done;
 
@@ -205,7 +208,10 @@ static int adreno_drawctxt_wait_rb(struct adreno_device *adreno_dev,
 		uint32_t timestamp, unsigned int timeout)
 {
 	struct adreno_context *drawctxt = ADRENO_CONTEXT(context);
+	struct adreno_ringbuffer *rb;
 	int ret = 0;
+
+	rb = drawctxt->internal_rb ?: drawctxt->rb;
 
 	/*
 	 * If the context is invalid (OR) not submitted commands to GPU
@@ -216,12 +222,11 @@ static int adreno_drawctxt_wait_rb(struct adreno_device *adreno_dev,
 			!test_bit(KGSL_CONTEXT_PRIV_SUBMITTED, &context->priv))
 		goto done;
 
-	trace_adreno_drawctxt_wait_start(drawctxt->rb->id, context->id,
-					timestamp);
+	trace_adreno_drawctxt_wait_start(rb->id, context->id, timestamp);
 
-	ret = adreno_ringbuffer_waittimestamp(drawctxt->rb, timestamp, timeout);
+	ret = adreno_ringbuffer_waittimestamp(rb, timestamp, timeout);
 done:
-	trace_adreno_drawctxt_wait_done(drawctxt->rb->id, context->id,
+	trace_adreno_drawctxt_wait_done(rb->id, context->id,
 					timestamp, ret);
 	return ret;
 }
@@ -295,7 +300,7 @@ void adreno_drawctxt_invalidate(struct kgsl_device *device,
 	wake_up_all(&drawctxt->timeout);
 }
 
-static inline void _set_context_priority(struct adreno_context *drawctxt)
+void _set_context_priority(struct adreno_context *drawctxt)
 {
 	/* If the priority is not set by user, set it for them */
 	if ((drawctxt->base.flags & KGSL_CONTEXT_PRIORITY_MASK) ==
@@ -312,6 +317,71 @@ static inline void _set_context_priority(struct adreno_context *drawctxt)
 		drawctxt->base.priority = 0;
 }
 
+/*
+ *  Create a separate frame_flow array for cache,
+ * */
+static uint64_t frame_flow[FRAME_FLOW_SIZE][DESC_CNT];
+static int latest_idx;
+static DEFINE_SPINLOCK(flow_lock);
+int get_frame_flow(uint64_t (*data)[DESC_CNT], int len)
+{
+	int j, k, m;
+
+	if (len != FRAME_FLOW_SIZE)
+		return -EINVAL;
+
+	/*
+	 *  DPU would get frame data in irq context,
+	 *  So using trylock here.
+	 * */
+	if (unlikely(!spin_trylock(&flow_lock)))
+		return -EBUSY;
+
+	for (j = latest_idx + 1, k = 0;
+	     k < FRAME_FLOW_SIZE; j++, k++) {
+		j = j % FRAME_FLOW_SIZE;
+		for (m = 0; m < DESC_CNT; m++)
+			data[k][m] = frame_flow[j][m];
+	}
+	spin_unlock(&flow_lock);
+
+	return 0;
+}
+
+void update_frame_flow_cache(struct kgsl_drawobj_cmd *cmdobj,
+			     int ticks_index,
+			     uint64_t start, uint64_t end)
+{
+	uint64_t us_start_cpu, us_delta_start, us_delta_end;
+
+	if (!cmdobj)
+		return;
+
+	/* Convert ticks to us */
+	do_div(cmdobj->queue_ktime, 1000);
+	do_div(cmdobj->submit_ktime, 1000);
+	us_start_cpu = cmdobj->submit_ktime;
+	us_delta_start = (start - cmdobj->submit_ticks) * 10;
+	do_div(us_delta_start, GPU_CLK_FREQ);
+	us_delta_end = (end - cmdobj->submit_ticks) * 10;
+	do_div(us_delta_end, GPU_CLK_FREQ);
+
+	/* update cache */
+	spin_lock(&flow_lock);
+	frame_flow[ticks_index][FRAME_TS] =
+		cmdobj->base.timestamp;
+	frame_flow[ticks_index][FRAME_QUEUE] =
+		cmdobj->queue_ktime;
+	frame_flow[ticks_index][FRAME_SUMBIT] =
+		cmdobj->submit_ktime;
+	frame_flow[ticks_index][FRAME_CONSUME] =
+		us_start_cpu + us_delta_start;
+	frame_flow[ticks_index][FRAME_RETIRE] =
+		us_start_cpu + us_delta_end;
+	latest_idx = ticks_index;
+	spin_unlock(&flow_lock);
+}
+
 /**
  * adreno_drawctxt_create - create a new adreno draw context
  * @dev_priv: the owner of the context
@@ -325,6 +395,7 @@ adreno_drawctxt_create(struct kgsl_device_private *dev_priv,
 {
 	struct adreno_context *drawctxt;
 	struct kgsl_device *device = dev_priv->device;
+	struct kgsl_process_private *proc_priv = dev_priv->process_priv;
 	struct adreno_device *adreno_dev = ADRENO_DEVICE(device);
 	struct adreno_gpudev *gpudev = ADRENO_GPU_DEVICE(adreno_dev);
 	int ret;
@@ -387,6 +458,7 @@ adreno_drawctxt_create(struct kgsl_device_private *dev_priv,
 
 	/* Set the context priority */
 	_set_context_priority(drawctxt);
+
 	/* set the context ringbuffer */
 	drawctxt->rb = adreno_ctx_get_rb(adreno_dev, drawctxt);
 
@@ -427,6 +499,10 @@ adreno_drawctxt_create(struct kgsl_device_private *dev_priv,
 		}
 	}
 
+	write_lock(&proc_priv->ctxt_lock);
+	list_add_tail(&drawctxt->node, &proc_priv->ctxt_list);
+	write_unlock(&proc_priv->ctxt_lock);
+
 	/* copy back whatever flags we dediced were valid */
 	*flags = drawctxt->base.flags;
 	return &drawctxt->base;
@@ -461,6 +537,7 @@ void adreno_drawctxt_detach(struct kgsl_context *context)
 	struct adreno_ringbuffer *rb;
 	int ret, count, i;
 	struct kgsl_drawobj *list[ADRENO_CONTEXT_DRAWQUEUE_SIZE];
+	struct kgsl_process_private *proc_priv;
 
 	if (context == NULL)
 		return;
@@ -470,6 +547,12 @@ void adreno_drawctxt_detach(struct kgsl_context *context)
 	gpudev = ADRENO_GPU_DEVICE(adreno_dev);
 	drawctxt = ADRENO_CONTEXT(context);
 	rb = drawctxt->rb;
+
+	/* Delete drawctxt from proc list */
+	proc_priv = context->dev_priv->process_priv;
+	write_lock(&proc_priv->ctxt_lock);
+	list_del(&drawctxt->node);
+	write_unlock(&proc_priv->ctxt_lock);
 
 	spin_lock(&drawctxt->lock);
 
@@ -496,7 +579,7 @@ void adreno_drawctxt_detach(struct kgsl_context *context)
 	 * internal_timestamp is set in adreno_ringbuffer_addcmds,
 	 * which holds the device mutex.
 	 */
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	/*
 	 * Wait for the last global timestamp to pass before continuing.
@@ -525,7 +608,7 @@ void adreno_drawctxt_detach(struct kgsl_context *context)
 
 		adreno_set_gpu_fault(adreno_dev,
 				ADRENO_CTX_DETATCH_TIMEOUT_FAULT);
-		mutex_unlock(&device->mutex);
+		rt_mutex_unlock(&device->lock);
 
 		/* Schedule dispatcher to kick in recovery */
 		adreno_dispatcher_schedule(device);
@@ -547,7 +630,7 @@ void adreno_drawctxt_detach(struct kgsl_context *context)
 
 	adreno_profile_process_results(adreno_dev);
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	if (gpudev->preemption_context_destroy)
 		gpudev->preemption_context_destroy(context);
@@ -632,7 +715,7 @@ int adreno_drawctxt_switch(struct adreno_device *adreno_dev,
 		/* Wait for the timestamp to expire */
 		if (kgsl_add_event(device, &rb->events, rb->timestamp,
 			_drawctxt_switch_wait_callback,
-			rb->drawctxt_active)) {
+			rb->drawctxt_active, false)) {
 			kgsl_context_put(&rb->drawctxt_active->base);
 		}
 	}

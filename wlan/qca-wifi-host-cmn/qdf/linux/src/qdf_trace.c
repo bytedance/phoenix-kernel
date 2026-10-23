@@ -14,6 +14,9 @@
  * PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
  * TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
  * PERFORMANCE OF THIS SOFTWARE.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 /**
@@ -39,6 +42,9 @@ qdf_declare_param(qdf_log_dump_at_kernel_enable, bool);
 /* This value of 0 will disable the timer by default. */
 static uint32_t qdf_log_flush_timer_period;
 qdf_declare_param(qdf_log_flush_timer_period, uint);
+
+static bool qdf_dp_trace_pkt_ignore_enabled = true;
+qdf_declare_param(qdf_dp_trace_pkt_ignore_enabled, bool);
 
 #include "qdf_time.h"
 #include "qdf_mc_timer.h"
@@ -1318,6 +1324,31 @@ end:
 }
 
 /**
+ * qdf_should_ignore_dp_record() - ignore print info of some qdf_dp_trace_id
+ * @code: dptrace code
+ *
+ * Return: ignore or not ignore
+ */
+static bool qdf_should_ignore_dp_record(enum QDF_DP_TRACE_ID code)
+{
+    if (qdf_dp_trace_pkt_ignore_enabled == false)
+        return false;
+
+    switch (code) {
+        case QDF_DP_TRACE_LI_DP_TX_PACKET_RECORD:
+            return true;
+        case QDF_DP_TRACE_ARP_PACKET_RECORD:
+            return true;
+        case QDF_DP_TRACE_ICMP_PACKET_RECORD:
+            return true;
+        case QDF_DP_TRACE_ICMPv6_PACKET_RECORD:
+            return true;
+        default:
+            return false;
+    }
+}
+
+/**
  * qdf_dp_add_record() - add dp trace record
  * @code: dptrace code
  * @pdev_id: pdev_id
@@ -1406,6 +1437,11 @@ static void qdf_dp_add_record(enum QDF_DP_TRACE_ID code, uint8_t pdev_id,
 	}
 
 	spin_unlock_bh(&l_dp_trace_lock);
+
+    /*bytedance add begin for stack overflow*/
+    if (qdf_should_ignore_dp_record(rec->code))
+        return;
+    /*bytedance add end for stack overflow*/
 
 	info |= QDF_DP_TRACE_RECORD_INFO_LIVE;
 	if (print_this_record)

@@ -16,6 +16,9 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <stdarg.h>
@@ -528,6 +531,23 @@ static void entry_task_switch(struct task_struct *next)
 	__this_cpu_write(__entry_task, next);
 }
 
+thread_hook_t thread_hook;
+
+static inline void thread_switch_hook(struct task_struct *prev,struct task_struct *next)
+{
+    if(thread_hook)
+        thread_hook(prev, next);
+}
+
+void thread_register_notifier(thread_hook_t func)
+{
+    thread_hook = func;
+}
+
+void thread_unregister_notifier(void)
+{
+    thread_hook = NULL;
+}
 /*
  * Thread switching.
  */
@@ -552,7 +572,7 @@ __notrace_funcgraph struct task_struct *__switch_to(struct task_struct *prev,
 	 * call.
 	 */
 	dsb(ish);
-
+        thread_switch_hook(prev, next);
 	/* the actual thread switch */
 	last = cpu_switch_to(prev, next);
 

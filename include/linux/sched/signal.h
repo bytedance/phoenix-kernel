@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+// This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+// affiliates on 2022/10/15
 #ifndef _LINUX_SCHED_SIGNAL_H
 #define _LINUX_SCHED_SIGNAL_H
 
@@ -101,6 +103,7 @@ struct signal_struct {
 	/* thread group exit support */
 	int			group_exit_code;
 	pid_t 			killer_pid;
+    char        killer_comm[TASK_COMM_LEN];
 	/* overloaded:
 	 * - notify group_exit_task when ->count is equal to notify_count
 	 * - everyone except group_exit_task is stopped during signal delivery

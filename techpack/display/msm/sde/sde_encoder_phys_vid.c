@@ -2,6 +2,9 @@
 /*
  * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  * Copyright (c) 2015-2019, 2021, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #define pr_fmt(fmt)	"[drm:%s:%d] " fmt, __func__, __LINE__
@@ -275,9 +278,9 @@ static void programmable_fetch_config(struct sde_encoder_phys *phys_enc,
 	m = phys_enc->sde_kms->catalog;
 
 	vfp_fetch_lines = programmable_fetch_get_num_lines(vid_enc,
-							   timing, true);
+							   timing, false);
 	if (vfp_fetch_lines) {
-		vert_total = get_vertical_total(timing, true);
+		vert_total = get_vertical_total(timing, false);
 		horiz_total = get_horizontal_total(timing);
 		vfp_fetch_start_vsync_counter =
 			(vert_total - vfp_fetch_lines) * horiz_total + 1;
@@ -286,7 +289,8 @@ static void programmable_fetch_config(struct sde_encoder_phys *phys_enc,
 		 * Check if we need to throttle the fetch to start
 		 * from second line after the active region.
 		 */
-		if (m->delay_prg_fetch_start)
+		if (m->delay_prg_fetch_start &&
+				vfp_fetch_lines == timing->v_front_porch)
 			vfp_fetch_start_vsync_counter += horiz_total;
 
 		f.enable = 1;

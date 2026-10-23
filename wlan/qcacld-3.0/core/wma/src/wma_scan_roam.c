@@ -14,6 +14,9 @@
  * PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
  * TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
  * PERFORMANCE OF THIS SOFTWARE.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 /**
@@ -85,6 +88,9 @@
 #ifdef FEATURE_WLAN_DIAG_SUPPORT    /* FEATURE_WLAN_DIAG_SUPPORT */
 #include "host_diag_core_log.h"
 #endif /* FEATURE_WLAN_DIAG_SUPPORT */
+#ifdef CONFIG_BSP_TRACE
+#include <net/wlan_tracepoint.h>
+#endif
 
 #ifdef FEATURE_WLAN_EXTSCAN
 #define WMA_EXTSCAN_CYCLE_WAKE_LOCK_DURATION WAKELOCK_DURATION_RECOMMENDED
@@ -2141,6 +2147,73 @@ wma_rso_print_11kv_info(struct wmi_neighbor_report_data *neigh_rpt,
 	qdf_mem_free(buf);
 }
 
+#ifdef CONFIG_BSP_TRACE
+/**
+ * report roam info via trace point interface
+*/
+static int
+wlan_roam_info_trace_point_update(struct mlme_roam_debug_info *roam_info)
+{
+	uint64_t diff_ms = 0;
+	uint64_t current_ticks = 0;
+	static uint64_t last_ticks = 0;
+	struct wifi_tp_roam_info *tp_roam_info;
+	uint8_t i;
+
+	tp_roam_info = qdf_mem_malloc(sizeof(*tp_roam_info));
+	if (!tp_roam_info)
+		return -ENOMEM;
+
+	qdf_mem_zero(tp_roam_info, sizeof(*tp_roam_info));
+
+	current_ticks = qdf_system_ticks();
+
+	diff_ms = qdf_system_ticks_to_msecs(current_ticks - last_ticks);
+
+	if ((diff_ms >= ROAM_INFO_TRACE_POINT_UPDATE_TIMEOUT_MS) ||
+	    (roam_info->result.status == 0)){
+		strlcpy(tp_roam_info->trigger.trigger_reason,
+			mlme_get_roam_trigger_str(roam_info->trigger.trigger_reason),
+			MAX_ROAM_TRIGGER_REASON_LEN);
+		strlcpy(tp_roam_info->trigger.trigger_sub_reason,
+			mlme_get_sub_reason_str(roam_info->trigger.trigger_sub_reason),
+			MAX_ROAM_TRIGGER_REASON_LEN);
+		tp_roam_info->trigger.current_rssi = roam_info->trigger.current_rssi;
+
+		strlcpy(tp_roam_info->scan.type,
+			mlme_get_roam_scan_type_str(roam_info->scan.type),
+			MAX_ROAM_SCAN_TYPE_LEN);
+		tp_roam_info->scan.num_ap = roam_info->scan.num_ap;
+		tp_roam_info->scan.num_chan = roam_info->scan.num_chan;
+		tp_roam_info->scan.next_rssi_threshold = roam_info->scan.next_rssi_threshold;
+		/* For partial scans, update the channel info */
+		if (!roam_info->scan.type) {
+			for (i = 0; (i < roam_info->scan.num_chan) && (i < MAX_ROAM_SCAN_CHAN_NUM); i++) {
+				tp_roam_info->scan.chan_freq[i] = roam_info->scan.chan_freq[i];
+			}
+		}
+
+		strlcpy(tp_roam_info->result.status,
+			mlme_get_roam_status_str(roam_info->result.status),
+			MAX_ROAM_STATUS_LEN);
+		if (roam_info->result.status == 1) {
+			strlcpy(tp_roam_info->result.fail_reason,
+				mlme_get_roam_fail_reason_str(roam_info->result.fail_reason),
+				MAX_ROAM_RESULT_FAIL_REASON_LEN);
+		}
+
+		wma_info("wifi trace point: roam info update");
+		wifi_trace_point_set((void *)(tp_roam_info), sizeof(*tp_roam_info), ROAM_INFO);
+
+		last_ticks = current_ticks;
+	}
+
+	qdf_mem_free(tp_roam_info);
+
+	return 0;
+}
+#endif
+
 int wma_roam_stats_event_handler(WMA_HANDLE handle, uint8_t *event,
 				 uint32_t len)
 {
@@ -2383,6 +2456,13 @@ int wma_roam_stats_event_handler(WMA_HANDLE handle, uint8_t *event,
 			wma_rso_print_11kv_info(&roam_info->data_11kv, vdev_id);
 		}
 
+#ifdef CONFIG_BSP_TRACE
+		if ((roam_info->trigger.present) &&
+		    (roam_info->scan.present) &&
+		    (roam_info->result.present)) {
+			wlan_roam_info_trace_point_update(roam_info);
+		}
+#endif
 		qdf_mem_free(roam_info);
 	}
 
@@ -3367,7 +3447,7 @@ int wma_extscan_hotlist_match_event_handler(void *handle,
 		return -ENOMEM;
 
 	dest_ap = &dest_hotlist->ap[0];
-	dest_hotlist->numOfAps = event->total_entries;
+	dest_hotlist->numOfAps = numap;
 	dest_hotlist->requestId = event->config_request_id;
 
 	if (event->first_entry_index +

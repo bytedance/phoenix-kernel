@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2019, 2021, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 
@@ -230,6 +233,7 @@ static void dsi_bridge_pre_enable(struct drm_bridge *bridge)
 									rc);
 }
 
+extern int get_display_interval(void);
 static void dsi_bridge_enable(struct drm_bridge *bridge)
 {
 	int rc = 0;
@@ -256,7 +260,10 @@ static void dsi_bridge_enable(struct drm_bridge *bridge)
     if (cur->timing.refresh_rate == 120) {
         rc = dsi_panel_post_enable_120_nt57900(display->panel);
     }
-        /* Added by Gavin.zhao for task_2155 72/90 switch --end */
+
+	if (get_display_interval())
+		rc = dsi_panel_info_trace_point_update(display->panel);
+
 	if (c_bridge->dsi_mode.dsi_mode_flags &
 			(DSI_MODE_FLAG_SEAMLESS | DSI_MODE_FLAG_VRR |
 			 DSI_MODE_FLAG_DYN_CLK)) {

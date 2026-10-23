@@ -1,5 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* Copyright (c) 2018-2020, The Linux Foundation. All rights reserved. */
+/* Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
+ */
 
 #ifndef _MHI_H_
 #define _MHI_H_
@@ -421,6 +425,7 @@ struct mhi_controller {
 	struct reg_write_info *reg_write_q;
 	atomic_t write_idx;
 	u32 read_idx;
+	char sfr_buf[128];
 };
 
 /**

@@ -750,6 +750,18 @@ config ARM64_VA_BITS_48
 
 endchoice
 
+config ARM64_KERNEL_VMAP_IRQ_STACK_ORDER
+	int "Order of kernel vmapped irq stack size"
+        range 0 3
+        default ARM64_KERNEL_STACK_ORDER
+	depends on ARM64
+	help
+	  Allows vmapped irq stack to have differenent size with task
+	  stack. For hardirq->softirq->hardirq sequence the irq stack
+	  could requre more space than task stack. With this config we
+	  could set task stack smaller than irq stack to save memory
+	  that is nice for embeded devices.
+
 config ARM64_VA_BITS
 	int
 	default 36 if ARM64_VA_BITS_36

@@ -1,0 +1,144 @@
+
+qcom,6396068_delta_phoenix_6070mah_averaged_masterslave_jan8th2023 {
+	qcom,profile-revision = <24>;
+	/* #6396068_Delta_Phoenix_6070mAH_averaged_MasterSlave_Jan8th2023*/
+	qcom,max-voltage-uv = <4480000>;
+
+	qcom,fastchg-current-ma = <5800>;	/* 0.96C */
+	qcom,jeita-fcc-ranges = <0   100  3000000
+				101  200  4200000
+				201  450  5800000
+				451  500  5800000>;
+	qcom,jeita-fv-ranges = <0    100  4480000
+				101  200  4480000
+				201  450  4480000
+				451  500  4200000>;
+	/* COLD = 0 DegC, HOT = 50 DegC */
+	qcom,jeita-hard-thresholds = <0x58cd 0x1c22>;
+	/* COOL = 10 DegC, WARM = 45 DegC */
+	qcom,jeita-soft-thresholds = <0x4ccc 0x20b8>;
+	/* COLD hys = 13 DegC, WARM hys = 42 DegC */
+	qcom,jeita-soft-hys-thresholds = <0x48d4 0x23c0>;
+	qcom,jeita-soft-fcc-ua = <3000000 5800000>;
+	qcom,jeita-soft-fv-uv = <4480000 4200000>;
+	qcom,fg-cc-cv-threshold-mv = <4470>;
+
+	qcom,nom-batt-capacity-mah = <6070>;	/* typical fresh */
+	qcom,batt-id-kohm = <20>;
+	qcom,battery-beta = <4250>;
+	qcom,therm-room-temp = <100000>;
+	qcom,battery-type = "6396068_delta_phoenix_6070mah_averaged_masterslave_jan8th2023";
+	qcom,therm-coefficients = <0x2318 0xd0c 0xdaf7 0xc556 0x848d>;
+	qcom,therm-center-offset = <0x70>;
+	qcom,therm-pull-up = <100>;
+	qcom,rslow-normal-coeffs = <0x5b 0xfc 0xe6 0x0a>;
+	qcom,rslow-low-coeffs = <0xa5 0x0a 0xe7 0x13>;
+	qcom,checksum = <0x4264>;
+	qcom,gui-version = "PM855GUI - 1.0.0.14";
+	qcom,fg-profile-data = [
+		 09 00 84 EA
+		 79 E5 4F EA
+		 77 E5 00 00
+		 A3 B4 CE 82
+		 FD 87 76 92
+		 95 95 02 80
+		 0E 00 5B FC
+		 E6 0A CB FD
+		 44 01 CE 07
+		 32 00 74 EA
+		 A1 E4 13 E2
+		 19 03 EC EA
+		 DD CA 1E 23
+		 AD EA 32 E4
+		 60 00 40 00
+		 44 00 3D 00
+		 31 00 32 00
+		 3A 00 42 00
+		 40 00 45 00
+		 44 00 60 00
+		 52 00 48 00
+		 49 00 43 00
+		 3F 00 71 00
+		 59 64 4C 00
+		 4B 00 43 08
+		 60 00 5F 00
+		 61 00 5B 10
+		 45 10 48 00
+		 6C 20 59 40
+		 5A 58 58 0E
+		 47 00 D8 08
+		 05 20 B3 14
+		 84 0B 2D FD
+		 86 1C 2F 03
+		 C0 05 9A 22
+		 9A 19 B4 3A
+		 1B 4D 30 02
+		 67 1A 79 22
+		 1E 0D 94 0A
+		 E0 05 F0 1C
+		 13 03 72 FD
+		 4A 03 2C 18
+		 42 22 60 45
+		 1B 52 91 13
+		 0E 21 F5 05
+		 E6 D3 ED D4
+		 FD 1C 55 C1
+		 4F 04 A3 B2
+		 34 18 1B 83
+		 73 85 DD A2
+		 90 A0 09 80
+		 49 F8 D0 0C
+		 9E 03 2B FD
+		 00 F8 04 D5
+		 D6 E2 FC 07
+		 52 D2 49 84
+		 48 18 0C E8
+		 07 CA 29 02
+		 5D 07 63 02
+		 CE 07 32 00
+		 C1 02 88 05
+		 B8 05 07 02
+		 60 02 99 01
+		 86 02 9C 04
+		 E4 05 60 00
+		 3F 00 40 00
+		 40 64 44 00
+		 43 00 40 08
+		 45 00 43 00
+		 44 00 3E 10
+		 4C 10 3A 00
+		 44 28 4C 50
+		 56 68 62 08
+		 48 00 51 00
+		 4C 08 43 00
+		 30 00 47 00
+		 33 08 40 10
+		 44 00 58 20
+		 5D 40 4C 58
+		 4E 0E 44 00
+		 35 00 24 08
+		 D8 00 8F 20
+		 A4 04 62 0B
+		 53 15 E0 1C
+		 49 23 B3 45
+		 88 5A 4A 18
+		 57 03 F3 04
+		 D3 03 6A 0E
+		 3F 0A 67 20
+		 B5 04 6E 03
+		 3F 05 E2 1C
+		 F0 02 15 04
+		 34 02 A9 18
+		 AE 03 1E 04
+		 D8 02 6C 00
+		 0C 20 0D 05
+		 38 03 6C 05
+		 BA 1C E6 02
+		 59 04 0C 02
+		 8D 18 A4 03
+		 29 04 D0 02
+		 6D 00 D9 01
+		 C0 00 FA 00
+		 47 18 00 00
+	];
+};

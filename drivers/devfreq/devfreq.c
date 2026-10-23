@@ -8,6 +8,9 @@
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/kernel.h>
@@ -1179,6 +1182,10 @@ static ssize_t min_freq_store(struct device *dev, struct device_attribute *attr,
 		goto unlock;
 	}
 
+	if (!strcmp(df->governor_name, "msm-adreno-tz")) {
+		printk(KERN_DEBUG "%s, pid: %d, comm: %s, freq: %lu\n", __func__, current->tgid, current->comm, value);
+	}
+
 	df->min_freq = value;
 	update_devfreq(df);
 	ret = count;
@@ -1214,6 +1221,10 @@ static ssize_t max_freq_store(struct device *dev, struct device_attribute *attr,
 	if (value && min && value < min) {
 		ret = -EINVAL;
 		goto unlock;
+	}
+
+	if (!strcmp(df->governor_name, "msm-adreno-tz")) {
+		printk(KERN_DEBUG "%s, pid: %d, comm: %s, freq: %lu\n", __func__, current->tgid, current->comm, value);
 	}
 
 	df->max_freq = value;

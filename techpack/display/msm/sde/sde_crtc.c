@@ -14,6 +14,9 @@
  *
  * You should have received a copy of the GNU General Public License along with
  * this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #define pr_fmt(fmt)	"[drm:%s:%d] " fmt, __func__, __LINE__
@@ -41,6 +44,7 @@
 #include "sde_power_handle.h"
 #include "sde_core_perf.h"
 #include "sde_trace.h"
+#include "display_tracepoint.h"
 
 #define SDE_PSTATES_MAX (SDE_STAGE_MAX * 4)
 #define SDE_MULTIRECT_PLANE_MAX (SDE_STAGE_MAX * 2)
@@ -282,6 +286,57 @@ static ssize_t fps_periodicity_ms_show(struct device *device,
 		(sde_crtc->fps_info.fps_periodic_duration)/MILI_TO_MICRO);
 }
 
+static ssize_t vsync_timing_show(struct device *device,
+        struct device_attribute *attr, char *buf)
+{
+        struct drm_crtc *crtc;
+        struct sde_crtc *sde_crtc;
+        struct drm_display_mode *cur_mode = NULL;
+
+        if (!device || !buf) {
+                SDE_ERROR("invalid input param(s)\n");
+                return -EAGAIN;
+        }
+
+        crtc = dev_get_drvdata(device);
+        sde_crtc = to_sde_crtc(crtc);
+        cur_mode = &sde_crtc->vblank_last_cb_mode;
+
+        /*
+         * "<V sync pulse + VBP>,<V active>,<VFP>@<refresh rate>"
+         */
+        return scnprintf(buf, PAGE_SIZE, "%u,%u,%u@%u\n",
+                cur_mode->vtotal - cur_mode->vsync_start,
+                cur_mode->vdisplay,
+                cur_mode->vsync_start - cur_mode->vdisplay,
+                cur_mode->vrefresh);
+}
+
+
+static ssize_t bl_pwm_timing_show(struct device *device,
+        struct device_attribute *attr, char *buf)
+{
+        struct drm_crtc *crtc;
+        struct sde_crtc *sde_crtc;
+        struct dsi_backlight_config *bl_config = NULL;
+
+        if (!device || !buf) {
+                SDE_ERROR("invalid input param(s)\n");
+                return -EAGAIN;
+        }
+
+        crtc = dev_get_drvdata(device);
+        sde_crtc = to_sde_crtc(crtc);
+        bl_config = &sde_crtc->vblank_last_cb_bl_config;
+
+        /* Format:<Enable temp config >,<BL pulse duration>,<right BL scanline>,<left BL scanline> */
+        return scnprintf(buf, PAGE_SIZE, "%u,%u,%u,%u\n",
+                bl_config->enable_temp_config,
+                bl_config->backlight_duration,
+                bl_config->backlight_scanline_offset[0],
+                bl_config->backlight_scanline_offset[1]);
+}
+
 static ssize_t measured_fps_show(struct device *device,
 		struct device_attribute *attr, char *buf)
 {
@@ -471,11 +526,15 @@ static ssize_t lineptr_value_store(struct device *device,
 static DEVICE_ATTR_RO(lineptr_event);
 static DEVICE_ATTR_WO(lineptr_value);
 static DEVICE_ATTR_RO(vsync_event);
+static DEVICE_ATTR_RO(vsync_timing);
+static DEVICE_ATTR_RO(bl_pwm_timing);
 static DEVICE_ATTR_RO(measured_fps);
 static DEVICE_ATTR_RW(fps_periodicity_ms);
 
 static struct attribute *sde_crtc_dev_attrs[] = {
 	&dev_attr_vsync_event.attr,
+	&dev_attr_vsync_timing.attr,
+	&dev_attr_bl_pwm_timing.attr,
 	&dev_attr_measured_fps.attr,
 	&dev_attr_fps_periodicity_ms.attr,
 	&dev_attr_lineptr_event.attr,
@@ -2442,6 +2501,99 @@ u32 sde_crtc_get_fps_mode(struct drm_crtc *crtc)
 	return 0;
 }
 
+#define INRANGE(val, lower, upper)  ((lower <= val) && (val <= upper) ? 1 : 0)
+#define TIME_DIFF(c,t) (abs((c) - (t)))
+#define FRAME_TIME_60FPS_NS       16666666
+#define FRAME_TIME_72FPS_NS       13888888
+#define FRAME_TIME_90FPS_NS       11111111
+#define FRAME_TIME_120FPS_NS      8333333
+#define HALF_MIPI_TIME            5400000
+#define RUNTIME_GPU_MAX           5500
+#define ATW_SHORTEST_TIME         400
+#define PANEL_ON_TIME_NS          600000000
+#define POWER_ON_TIME_NS          30000000000
+
+extern int get_frame_flow(uint64_t (*data)[5], int len);
+struct display_tear_data tear_data_point = { { { 0 } }, 0 };
+
+static void sde_check_display_tear(struct drm_crtc *crtc)
+{
+	uint64_t runtime[8][5];
+	int display_tear = 0;
+	uint64_t mipi_start_time,mipi_center_time,frame_time;
+	struct dsi_backlight_config *bl_config = NULL;
+	struct drm_display_mode *cur_mode = NULL;
+	int ret, i;
+
+	struct sde_crtc *sde_crtc = to_sde_crtc(crtc);
+	bl_config = &sde_crtc->vblank_last_cb_bl_config;
+	cur_mode = &sde_crtc->vblank_last_cb_mode;
+
+	//POWER ON
+	if ((ktime_to_ns(sde_crtc->vblank_last_cb_time) < POWER_ON_TIME_NS) ||
+			(ktime_to_ns(bl_config->bl_start) == 0)) {
+		return;
+	}
+	//PANEL ON
+	if (ktime_to_ns(ktime_sub(sde_crtc->vblank_last_cb_time, bl_config->bl_start))
+			 < PANEL_ON_TIME_NS) {
+		return;
+	}
+	//get GPU time
+	ret = get_frame_flow(runtime, 8);
+	if (ret)
+		return;
+
+	switch (cur_mode->vrefresh) {
+	case 60:
+		frame_time = FRAME_TIME_60FPS_NS;
+		break;
+	case 72:
+		frame_time = FRAME_TIME_72FPS_NS;
+		break;
+	case 90:
+		frame_time = FRAME_TIME_90FPS_NS;
+		break;
+	case 120:
+		frame_time = FRAME_TIME_120FPS_NS;
+		break;
+	default:
+		frame_time = FRAME_TIME_72FPS_NS;
+		break;
+	}
+	//MIPI last start time
+	mipi_start_time = sde_crtc->vblank_last_cb_time - frame_time;
+	//for phoenix mipi 10.8ms
+	mipi_center_time = (mipi_start_time + HALF_MIPI_TIME) / 1000;
+
+	// latest 6 GPU_time check
+	for (i = 2; i < 8; i++) {
+		//mipi center
+		if (INRANGE(mipi_center_time, runtime[i][3], runtime[i][4]))
+			display_tear = display_tear | BIT(mipi_center_error);
+		//runtime GPU max
+		if (TIME_DIFF(runtime[i][3], runtime[i][4]) > RUNTIME_GPU_MAX)
+			display_tear = display_tear | BIT(runtime_max_error);
+		//runtime diff
+		if (TIME_DIFF(runtime[i-1][3], runtime[i][3]) > frame_time)
+			display_tear = display_tear | BIT(runtime_diff_error);
+	}
+
+	if (display_tear) {
+		lcd_error_point.flags = 1;
+		lcd_error_point.display_tears++;
+		tear_data_point.tears_num++;
+		tear_data_point.error = display_tear;
+		tear_data_point.fps = cur_mode->vrefresh;
+		tear_data_point.vsync_time = sde_crtc->vblank_last_cb_time;
+		tear_data_point.mipi_center = mipi_center_time;
+		for (i = 1; i < 8; i++) {
+			tear_data_point.runtime[i-1][0] = runtime[i][3];
+			tear_data_point.runtime[i-1][1] = runtime[i][4];
+		}
+	}
+}
+
 static void sde_crtc_vblank_cb(void *data)
 {
 	struct drm_crtc *crtc = (struct drm_crtc *)data;
@@ -2457,6 +2609,7 @@ static void sde_crtc_vblank_cb(void *data)
 	sysfs_notify_dirent(sde_crtc->vsync_event_sf);
 
 	drm_crtc_handle_vblank(crtc);
+	sde_check_display_tear(crtc);
 	DRM_DEBUG_VBL("crtc%d\n", crtc->base.id);
 	SDE_EVT32_VERBOSE(DRMID(crtc));
 }
@@ -4706,6 +4859,8 @@ static int _sde_crtc_check_get_pstates(struct drm_crtc *crtc,
 				mode->vdisplay) ||
 		    CHECK_LAYER_BOUNDS(pstate->crtc_x, pstate->crtc_w,
 				mode->hdisplay)) {
+			lcd_error_point.flags = 1;
+			lcd_error_point.plane_size_err++;
 			SDE_ERROR("invalid vertical/horizontal destination\n");
 			SDE_ERROR("y:%d h:%d vdisp:%d x:%d w:%d hdisp:%d\n",
 				pstate->crtc_y, pstate->crtc_h, mode->vdisplay,
@@ -5087,6 +5242,8 @@ static int sde_crtc_atomic_check(struct drm_crtc *crtc,
 			multirect_plane);
 	if (rc) {
 		SDE_ERROR("crtc%d failed pstate check %d\n", crtc->base.id, rc);
+		lcd_error_point.flags = 1;
+		lcd_error_point.plane_check_failed_err++;
 		goto end;
 	}
 
@@ -5456,8 +5613,7 @@ static int _sde_crtc_get_output_fence(struct drm_crtc *crtc,
 	cstate = to_sde_crtc_state(state);
 
 	drm_for_each_encoder_mask(encoder, crtc->dev, state->encoder_mask) {
-		if (sde_encoder_check_curr_mode(encoder,
-						MSM_DISPLAY_VIDEO_MODE))
+		if (sde_encoder_get_intf_mode(encoder) == INTF_MODE_VIDEO)
 			is_vid = true;
 		if (is_vid)
 			break;

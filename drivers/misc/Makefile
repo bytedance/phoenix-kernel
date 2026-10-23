@@ -41,6 +41,8 @@ obj-$(CONFIG_VMWARE_BALLOON)	+= vmw_balloon.o
 obj-$(CONFIG_PCH_PHUB)		+= pch_phub.o
 obj-y				+= ti-st/
 obj-y				+= lis3lv02d/
+# Add by PICO_Driver gavin.zhao for Bug_57705 vxr7200 debug
+obj-y				+= vxr7200/
 obj-$(CONFIG_USB_SWITCH_FSA9480) += fsa9480.o
 obj-$(CONFIG_ALTERA_STAPL)	+=altera-stapl/
 obj-$(CONFIG_INTEL_MEI)		+= mei/
@@ -80,3 +82,4 @@ obj-$(CONFIG_FPR_FPC)		+= fpr_FingerprintCard/
 # Added by PICO_Driver jim.qiu for ticket 3187760: create driver for aw37503 start
 obj-$(CONFIG_AW3750X_POWER) += aw3750x_driver/
 # Added by PICO_Driver jim.qiu for ticket 3187760: create driver for aw37503 end
+obj-y += stabd/

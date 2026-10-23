@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2012-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #include <linux/module.h>
 #include <linux/slab.h>
@@ -3066,6 +3069,9 @@ int adm_open(int port_id, int path, int rate, int channel_mode, int topology,
 	    /* Pico-Audio Start: bug5062080 change sample rate for FLUENCE_BS module */
 	    (topology == VPM_TX_DM_FLUENCE_BS_COPP_TOPOLOGY) ||
 	    /* Pico-Audio End: bug5062080 */
+	    /* Pico-Audio Start: AUDIO_F0018: change sample rate for AILAB_ECNS module */
+	    (topology == VPM_TX_DM_AILAB_ECNS_COPP_TOPOLOGY) ||
+	    /* Pico-Audio End: AUDIO_F0018 */
 	    (topology == VPM_TX_DM_FLUENCE_EF_COPP_TOPOLOGY)) {
 		if ((rate != ADM_CMD_COPP_OPEN_SAMPLE_RATE_8K) &&
 		    (rate != ADM_CMD_COPP_OPEN_SAMPLE_RATE_16K) &&

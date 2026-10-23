@@ -14,6 +14,9 @@
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/init.h>
@@ -35,8 +38,6 @@
 #include <linux/spi/spidev.h>
 
 #include <linux/uaccess.h>
-
-/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --start--*/
 #include <linux/gpio.h>
 #include <linux/kernel.h>
 #include <linux/of_gpio.h>
@@ -47,8 +48,9 @@
 #include <linux/poll.h>
 #include <linux/regulator/consumer.h>
 #include <linux/time.h>
-/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --end--*/
-
+#include <linux/kfifo.h>
+#include <soc/qcom/boot_stats.h>
+#include <linux/ktime.h>
 /*
  * This supports access to SPI devices using normal userspace I/O calls.
  * Note that while traditional UNIX/POSIX I/O semantics are half duplex,
@@ -62,24 +64,24 @@
  * nodes, since there is no fixed association of minor numbers with any
  * particular SPI bus or device.
  */
+
+//#define STATION_ENABLE_DEBUG_MSG		1
 #define SPIDEV_MAJOR			153	/* assigned */
 #define N_SPI_MINORS			32	/* ... up to 256 */
-/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --start--*/
-#define CONFIG_OF                       	1
-#define MAX_MISS_DTRY			4
-static int gpio;
-static int rfic_io2_gpio;
-static int rfic_io3_gpio;
-static spinlock_t	spi_status_lock;
-static int poll_ioctl = 0;
-static atomic_t controller_state = ATOMIC_INIT(0);
-static atomic_t dtry_miss = ATOMIC_INIT(0);
-static atomic_t spi_status = ATOMIC_INIT(0);
-DECLARE_WAIT_QUEUE_HEAD(spi_process_list);
-DECLARE_COMPLETION(spi_completion);
-/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --end--*/
-
-
+#define CONFIG_OF			        1
+#define SPIDEV_KFIFO_SIZE		100*1024 // 100K
+#define SPIDEV_RD_BUF_SIZE		40
+#define INPLAY_HW_VERSION		16
+#define PACKET_HEADER                  	0xB1
+#define START_PACKET                    0
+#define DATA_PACKET                     0x01
+#define END_PACKET                      0x02
+#define CRC_CHECK_SUCCEED        	0x01
+#define CRC_CHECK_FAILED		0
+/* These 3 cases are all invalid packets. */
+#define INVALID_PACKET1                0        /* rx_buffer[0] ~ rx_buffer[40]: all 0 */
+#define INVALID_PACKET2                0x27D8   /* rx_buffer[0] ~ rx_buffer[40]: all 0xFF. */
+#define INVALID_PACKET3                0x154    /* rx_buffer[0] = 0xB0, rx_buffer[1] ~ rx_buffer[38] is 0,  rx_buffer[39] = 0xA3 */
 static DECLARE_BITMAP(minors, N_SPI_MINORS);
 
 
@@ -105,6 +107,9 @@ struct spidev_data {
 	spinlock_t		spi_lock;
 	struct spi_device	*spi;
 	struct list_head	device_entry;
+	struct kfifo 		fifo;
+	spinlock_t 		fifo_lock;
+	wait_queue_head_t 	fifo_proc_list;
 
 	/* TX/RX buffers are NULL unless this device is open (users > 0) */
 	struct mutex		buf_lock;
@@ -112,17 +117,21 @@ struct spidev_data {
 	u8			*tx_buffer;
 	u8			*rx_buffer;
 	u32			speed_hz;
+	int 			station_boot;
+	int			station_irq;
+	bool			station_thread_enable;
+	bool			station_fwupdate_mode;
 };
 
 static LIST_HEAD(device_list);
 static DEFINE_MUTEX(device_list_lock);
-struct spidev_data	*pvr_dev = NULL;
+
 static unsigned bufsiz = 4096;
 module_param(bufsiz, uint, S_IRUGO);
 MODULE_PARM_DESC(bufsiz, "data bytes in biggest supported SPI message");
+DECLARE_COMPLETION(spi_completion);
 
 /*-------------------------------------------------------------------------*/
-
 static ssize_t
 spidev_sync(struct spidev_data *spidev, struct spi_message *message)
 {
@@ -174,7 +183,6 @@ spidev_sync_read(struct spidev_data *spidev, size_t len)
 	return spidev_sync(spidev, &m);
 }
 
-/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --start--*/
 spidev_sync_read_write(struct spidev_data *spidev, size_t len)
 {
 	struct spi_transfer	t = {
@@ -189,41 +197,38 @@ spidev_sync_read_write(struct spidev_data *spidev, size_t len)
 	spi_message_add_tail(&t, &m);
 	return spidev_sync(spidev, &m);
 }
-/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --end--*/
 /*-------------------------------------------------------------------------*/
-
-/* Read-only message with current device setup */
 static ssize_t
 spidev_read(struct file *filp, char __user *buf, size_t count, loff_t *f_pos)
 {
 	struct spidev_data	*spidev;
-	ssize_t			status = 0;
+	int			ret = 0;
+	unsigned char 		c;
 	/* chipselect only toggles at start or end of operation */
 	if (count > bufsiz)
 		return -EMSGSIZE;
+
 	spidev = filp->private_data;
-
-	wait_for_completion(&spi_completion);
-	mutex_lock(&spidev->buf_lock);
-	atomic_set(&controller_state, 1);
-	/*Modify by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --start--*/
-	status = spidev_sync_read(spidev, count);
-	if (status > 0) {
-		unsigned long	missing;
-
-		missing = copy_to_user(buf, spidev->rx_buffer, status);
-		if (missing == status)
-			status = -EFAULT;
-		else
-			status = status - missing;
+	if(spidev->station_fwupdate_mode){
+		if (count > SPIDEV_RD_BUF_SIZE)
+			count = SPIDEV_RD_BUF_SIZE;
 	}
-	/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --end--*/
+	while(kfifo_len(&spidev->fifo) < count) {
+		ret = wait_event_interruptible(spidev->fifo_proc_list, kfifo_len(&spidev->fifo) >= count);
+		if (ret)
+			return ret;
+	}
+	mutex_lock(&spidev->buf_lock);
+	while (ret < count &&
+	       (kfifo_out_locked(&spidev->fifo, &c, sizeof(c),&spidev->fifo_lock) == sizeof(c))) {
+		if (put_user(c, buf++)){
+			mutex_unlock(&spidev->buf_lock);
+			return -EFAULT;
+		}
+		ret++;
+	}
 	mutex_unlock(&spidev->buf_lock);
-
-	reinit_completion(&spi_completion);
-	atomic_set(&controller_state, 0);
-	atomic_set(&dtry_miss, 0);
-	return status;
+	return ret;
 }
 
 /* Write-only message with current device setup */
@@ -234,51 +239,145 @@ spidev_write(struct file *filp, const char __user *buf,
 	struct spidev_data	*spidev;
 	ssize_t			status = 0;
 	unsigned long		missing;
+#ifdef STATION_ENABLE_DEBUG_MSG
+	int 			i = 0;
+	unsigned char 		tmp_buf[256] = {0};
+#endif
 	/* chipselect only toggles at start or end of operation */
 	if (count > bufsiz)
 		return -EMSGSIZE;
-
 	spidev = filp->private_data;
-
 	mutex_lock(&spidev->buf_lock);
 	missing = copy_from_user(spidev->tx_buffer, buf, count);
-	if (missing == 0)
+	if (missing == 0) {
+#ifdef STATION_ENABLE_DEBUG_MSG
+		for (i = 0; i < 10; i++) {
+			snprintf(tmp_buf + (strlen(tmp_buf)), 256, "%02x, ", spidev->tx_buffer[i]);
+		}
+		dev_info(&spidev->spi->dev,"write size: %d, %s\n",count, tmp_buf);
+#endif
 		status = spidev_sync_write(spidev, count);
-	else
-		status = -EFAULT;
-	mutex_unlock(&spidev->buf_lock);
-	reinit_completion(&spi_completion);
-	atomic_set(&controller_state, 0);
-	atomic_set(&dtry_miss, 0);
-	return status;
-}
-int cam_spidev_write(unsigned char *buffer, int count)
-{
-	ssize_t status = 0;
-	pvr_dev->tx_buffer = buffer;
-	status = spidev_sync_write(pvr_dev, count);
-	return status;
-}
-EXPORT_SYMBOL(cam_spidev_write);
-/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --start--*/
-static irqreturn_t ultrasonic_interrupt(int irq, void *data)
-{
-	if((atomic_read(&controller_state) == 0) && (spi_completion.done == 0)){
-		wake_up_interruptible(&spi_process_list);
-		complete(&spi_completion);
-		atomic_set(&spi_status, 1);
 	}else{
+		status = -EFAULT;
+	}
+	mutex_unlock(&spidev->buf_lock);
+	if(spidev->station_fwupdate_mode){
+		spidev->station_thread_enable = true;
+	}
+	return status;
+}
+/*
+ * station fwupdate,data packet,return true
+ * station fwupdate,start packet,return true
+ * These 3 cases are all invalid packets,return true
+ * rx_buffer[0] ~ rx_buffer[40]: all 0.
+ * rx_buffer[0] ~ rx_buffer[40]: all 0xFF.
+ * rx_buffer[0] = 0xB0, rx_buffer[1] ~ rx_buffer[38] is 0,  rx_buffer[39] = 0xA3
+ * station fwupdate,end packet,return false
+ */
+static bool spidev_check_data(struct spidev_data *spidev, u8 *rx_buffer, int count)
+{
+	uint32_t total = 0;
+	int i;
+	if((rx_buffer[0] == PACKET_HEADER) && (rx_buffer[2] == DATA_PACKET) && (rx_buffer[5] == CRC_CHECK_SUCCEED)){
+		dev_info(&spidev->spi->dev,"station fwupdate,it is data packet\n");
+		return true;
+	}
+	if((rx_buffer[0] == PACKET_HEADER) && (rx_buffer[2] == START_PACKET) && (rx_buffer[5] == CRC_CHECK_SUCCEED)){
+		dev_info(&spidev->spi->dev,"station fwupdate,it is start packet\n");
+		return true;
+	}
+	if((rx_buffer[0] == PACKET_HEADER) && (rx_buffer[2] == END_PACKET))
+	{
+		if(rx_buffer[5] == CRC_CHECK_SUCCEED){
+			dev_info(&spidev->spi->dev,"station fwupdate,it is end packet,crc check succeeded\n");
+		}else if(rx_buffer[5] == CRC_CHECK_FAILED){
+			dev_err(&spidev->spi->dev,"station fwupdate,it is end packet,crc check failed\n");
+		}else{
+			dev_err(&spidev->spi->dev,"station fwupdate,it is error packet\n");
+		}
+		return false;
+	}
+	for( i = 0; i < count; i++)
+		total += rx_buffer[i];
+        /*
+        *   rx_buffer[0] ~ rx_buffer[40]: all 0.
+        *   rx_buffer[0] ~ rx_buffer[40]: all 0xFF.
+        *   rx_buffer[0] = 0xB0, rx_buffer[1] ~ rx_buffer[38] is 0,  rx_buffer[39] = 0xA3
+        *   These 3 cases are all invalid packets.
+        */
+	if((total == INVALID_PACKET1) || (total == INVALID_PACKET2)||(total == INVALID_PACKET3)){
+		dev_err(&spidev->spi->dev,"station fwupdate,received a packet of invalid data,total:%d\n",total);
+		return true;
+	}
+	return false;
+}
 
-		atomic_add(1, &dtry_miss);
-		if(atomic_read(&dtry_miss) > MAX_MISS_DTRY){
-			atomic_set(&dtry_miss, 0);
-			atomic_set(&controller_state, 0);
-			reinit_completion(&spi_completion);
+static irqreturn_t spidev_station_hard_irq(int irq, void *handle)
+{
+    struct  spidev_data *spidev = handle;
+	if(spidev->station_fwupdate_mode){
+		if(spidev->station_thread_enable){
+			return IRQ_WAKE_THREAD;
+		}else{
+			return IRQ_NONE;
 		}
 	}
+	return IRQ_WAKE_THREAD;
+}
+/*
+* Determine the packet type according to rx_buffer,
+* whether to respond to the next interrupt
+*/
+static uint16_t next_size = 0;
+static irqreturn_t spidev_station_thread(int irq, void *handle)
+{
+	struct  spidev_data *spidev = handle;
+	int ret = 0;
+#ifdef STATION_ENABLE_DEBUG_MSG
+	int i = 0;
+	unsigned char tmp_rx_buf[256] = {0};
+#endif
+	if ((spidev->station_thread_enable == false) && (spidev->station_fwupdate_mode == true))
+	{
+		return IRQ_HANDLED;
+	}
+	mutex_lock(&spidev->buf_lock);
+	if (spidev->users || (next_size != 0)) {
+		if(kfifo_len(&spidev->fifo) == SPIDEV_KFIFO_SIZE){
+			dev_err(&spidev->spi->dev,"Fifo is full and needs to be reset\n");
+			kfifo_reset(&spidev->fifo);
+		}
+		if (next_size == 0) {
+			ret = spidev_sync_read(spidev,SPIDEV_RD_BUF_SIZE);
+			kfifo_in_locked(&spidev->fifo, spidev->rx_buffer, SPIDEV_RD_BUF_SIZE, &spidev->fifo_lock);
+#ifdef STATION_ENABLE_DEBUG_MSG
+			for (i = 0; i < 10; i++) {
+				snprintf(tmp_rx_buf + (strlen(tmp_rx_buf)), 256, "%02x, ", spidev->rx_buffer[i]);
+			}
+			dev_info(&spidev->spi->dev,"read size: %d, %s\n", ret, tmp_rx_buf);
+#endif
+			//parse buf check next in partial mode
+			if (spidev->rx_buffer[0] == 0xA5 && spidev->rx_buffer[1] == 0x10) {
+				//camera package
+				next_size = (spidev->rx_buffer[5] << 8) | spidev->rx_buffer[4];
+			}
+			if(spidev->station_fwupdate_mode){
+				if (spidev_check_data(spidev, spidev->rx_buffer, SPIDEV_RD_BUF_SIZE)) {
+					spidev->station_thread_enable = false;
+				}
+			}
+		} else {
+			ret = spidev_sync_read(spidev, next_size);
+			kfifo_in_locked(&spidev->fifo, spidev->rx_buffer,
+					next_size, &spidev->fifo_lock);
+			next_size = 0;//reset next size to recv package header
+		}
+		wake_up_interruptible(&spidev->fifo_proc_list);
+	}
+	mutex_unlock(&spidev->buf_lock);
 	return IRQ_HANDLED;
 }
-/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --end--*/
 
 static int spidev_message(struct spidev_data *spidev,
 		struct spi_ioc_transfer *u_xfers, unsigned n_xfers)
@@ -424,10 +523,7 @@ spidev_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	u32			tmp;
 	unsigned		n_ioc;
 	struct spi_ioc_transfer	*ioc;
-	/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --start--*/
-	int    		spi_read_mode = 0;
 	int			result = 0;
-	/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --end--*/
 	/* Check type and command number */
 	if (_IOC_TYPE(cmd) != SPI_IOC_MAGIC)
 		return -ENOTTY;
@@ -453,23 +549,6 @@ spidev_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
 	switch (cmd) {
 	/* read requests */
-	/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --start--*/
-	case SPI_IOC_RD_SPI_STATUS:
-		poll_ioctl = 1;
-
-		spin_lock_irq(&spi_status_lock);
-		if(atomic_read(&spi_status)){
-			spi_read_mode = 1;
-			atomic_set(&spi_status, 0);
-		}
-		spin_unlock_irq(&spi_status_lock);
-
-		retval = put_user(spi_read_mode, (__u32 __user *)arg);
-                if(spi_read_mode){
-			spi_read_mode = 0;
-                }
-		break;
-	/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --end--*/
 	case SPI_IOC_RD_MODE:
 		retval = put_user(spi->mode & SPI_MODE_MASK,
 					(__u8 __user *)arg);
@@ -557,42 +636,47 @@ spidev_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			spi->max_speed_hz = save;
 		}
 		break;
-	/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --start--*/
-	case SPI_IOC_SET_RFIC_IO2_STATUS:
-		retval = get_user(tmp, (__u32 __user *)arg);
-		if(tmp){
-			gpio_set_value(rfic_io2_gpio, 1);//SET GPIO HIGH
-			dev_dbg(&spi->dev, "Controller Set rfic_io2_gpio High\n");
-		}else{
-			gpio_set_value(rfic_io2_gpio, 0);//SET GPIO LOW
-			dev_dbg(&spi->dev, "Controller Set rfic_io2_gpio Low\n");
-		}
-		break;
 	case SPI_IOC_SET_RFIC_IO3_STATUS:
 		retval = get_user(tmp, (__u32 __user *)arg);
 		if(tmp){
-			gpio_set_value(rfic_io3_gpio, 1);//SET GPIO HIGH
-			dev_dbg(&spi->dev, "Controller Set rfic_io3_gpio High\n");
+			gpio_set_value(spidev->station_boot, 1);//SET GPIO HIGH
+			kfifo_reset(&spidev->fifo);
+			dev_info(&spi->dev, "station set boot high\n");
 		}else{
-			gpio_set_value(rfic_io3_gpio, 0);//SET GPIO LOW
-			dev_dbg(&spi->dev, "Controller Set rfic_io3_gpio Low\n");
+			gpio_set_value(spidev->station_boot, 0);//SET GPIO LOW
+			dev_info(&spi->dev, "station set boot low\n");
 		}
 		break;
 	case SPI_IOC_SET_POWER_STATUS:
 		retval = get_user(tmp, (__u32 __user *)arg);
 		if(tmp){
-			dev_dbg(&spi->dev, "spidev set mcu power on\n");
+			dev_info(&spi->dev, "station power on\n");
 			result = spidev_mcu_power_on();//SET POWER ON
+			kfifo_reset(&spidev->fifo);
+			next_size = 0;
 		}else{
-			dev_dbg(&spi->dev, "spidev set mcu power off\n");
+			dev_info(&spi->dev, "station power off\n");
 			result = spidev_mcu_power_off();//SET POWER OFF
 		}
 		break;
-	case SPI_IOC_GET_POWER_COUNTER:
-		result = spidev_mcu_show_counter();
+	case SPI_IOC_GET_POWER_COUNT:
+		result = spidev_mcu_show_count();
 		retval = __put_user(result, (__u32 __user *)arg);
 		break;
-	/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --end--*/
+	case SPI_IOC_CLEAN_FIFO:
+		dev_info(&spi->dev, "station clean fifo\n");
+		kfifo_reset(&spidev->fifo);
+		break;
+	case SPI_IOC_SET_STATION_MODE:
+		retval = get_user(tmp, (__u32 __user *)arg);
+		if(tmp){
+			dev_info(&spi->dev, "station enter update mode\n");
+			spidev->station_fwupdate_mode = true;
+		}else{
+			dev_info(&spi->dev, "station exit update mode\n");
+			spidev->station_fwupdate_mode = false;
+		}
+		break;
 	default:
 		/* segmented and/or full-duplex I/O request */
 		/* Check message and copy into scratch area */
@@ -689,7 +773,6 @@ static int spidev_open(struct inode *inode, struct file *filp)
 	int			status = -ENXIO;
 
 	mutex_lock(&device_list_lock);
-
 	list_for_each_entry(spidev, &device_list, device_entry) {
 		if (spidev->devt == inode->i_rdev) {
 			status = 0;
@@ -701,40 +784,30 @@ static int spidev_open(struct inode *inode, struct file *filp)
 		pr_debug("spidev: nothing for minor %d\n", iminor(inode));
 		goto err_find_dev;
 	}
-
-	if (!spidev->tx_buffer) {
-		spidev->tx_buffer = kmalloc(bufsiz, GFP_KERNEL);
-		if (!spidev->tx_buffer) {
-			dev_dbg(&spidev->spi->dev, "open/ENOMEM\n");
-			status = -ENOMEM;
-			goto err_find_dev;
-		}
-	}
-
-	if (!spidev->rx_buffer) {
-		spidev->rx_buffer = kmalloc(bufsiz, GFP_KERNEL);
-		if (!spidev->rx_buffer) {
-			dev_dbg(&spidev->spi->dev, "open/ENOMEM\n");
-			status = -ENOMEM;
-			goto err_alloc_rx_buf;
-		}
-	}
-
+	kfifo_reset(&spidev->fifo);
+	next_size = 0;
+	spidev->station_thread_enable = true;
+	spidev->station_fwupdate_mode = false;
 	spidev->users++;
+	if((spidev->users == 1) && (request_threaded_irq(gpio_to_irq(spidev->station_irq),
+					spidev_station_hard_irq, spidev_station_thread, IRQF_TRIGGER_RISING, "station", spidev)) < 0)
+	{
+		pr_err("station request_threaded_irq error\n");
+		spidev->users--;
+		status = -EBUSY;
+		goto err_find_dev;
+	}
+
 	filp->private_data = spidev;
 	nonseekable_open(inode, filp);
 
 	mutex_unlock(&device_list_lock);
 	return 0;
 
-err_alloc_rx_buf:
-	kfree(spidev->tx_buffer);
-	spidev->tx_buffer = NULL;
 err_find_dev:
 	mutex_unlock(&device_list_lock);
 	return status;
 }
-
 static int spidev_release(struct inode *inode, struct file *filp)
 {
 	struct spidev_data	*spidev;
@@ -742,50 +815,41 @@ static int spidev_release(struct inode *inode, struct file *filp)
 	mutex_lock(&device_list_lock);
 	spidev = filp->private_data;
 	filp->private_data = NULL;
-
 	/* last close? */
 	spidev->users--;
 	if (!spidev->users) {
-		int		dofree;
-
-		kfree(spidev->tx_buffer);
-		spidev->tx_buffer = NULL;
-
-		kfree(spidev->rx_buffer);
-		spidev->rx_buffer = NULL;
-
+		int	dofree;
+		//stop irq thread
+		free_irq(gpio_to_irq(spidev->station_irq),spidev);
 		spin_lock_irq(&spidev->spi_lock);
 		if (spidev->spi)
 			spidev->speed_hz = spidev->spi->max_speed_hz;
-
 		/* ... after we unbound from the underlying device? */
 		dofree = (spidev->spi == NULL);
 		spin_unlock_irq(&spidev->spi_lock);
-
 		if (dofree)
 			kfree(spidev);
 	}
 	mutex_unlock(&device_list_lock);
-
 	return 0;
 }
-/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --start--*/
-static unsigned int spi_poll(struct file *filp, poll_table * wait)
+static unsigned int spidev_poll(struct file *filp, poll_table * wait)
 {
-	int mask = 0;
-	struct spidev_data	*spidev;
-	spidev = filp->private_data;
-	poll_wait(filp, &spi_process_list, wait);
-	poll_ioctl = 0;
-	if(spi_completion.done > 0){
-		if(atomic_read(&spi_status) == 1){
-			mask = POLLIN | POLLRDNORM;
-			atomic_set(&spi_status, 0);
+	struct spidev_data  *spidev = filp->private_data;
+	mutex_lock(&spidev->buf_lock);
+	if (kfifo_len(&spidev->fifo)){
+		mutex_unlock(&spidev->buf_lock);
+		return EPOLLIN | EPOLLRDNORM;
+	} else {
+		poll_wait(filp, &spidev->fifo_proc_list, wait);
+		if (kfifo_len(&spidev->fifo)){
+			mutex_unlock(&spidev->buf_lock);
+			return EPOLLIN | EPOLLRDNORM;
 		}
 	}
-	return mask;
+	mutex_unlock(&spidev->buf_lock);
+	return 0;
 }
-/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --end--*/
 
 static const struct file_operations spidev_fops = {
 	.owner =	THIS_MODULE,
@@ -800,7 +864,7 @@ static const struct file_operations spidev_fops = {
 	.open =		spidev_open,
 	.release =	spidev_release,
 	.llseek =	no_llseek,
-	.poll = 	spi_poll,/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug */
+	.poll = 	spidev_poll,
 };
 
 /*-------------------------------------------------------------------------*/
@@ -818,7 +882,7 @@ static const struct of_device_id spidev_dt_ids[] = {
 	{ .compatible = "lineartechnology,ltc2488" },
 	{ .compatible = "ge,achc" },
 	{ .compatible = "semtech,sx1301" },
-	{ .compatible = "picovr,nordic" },/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug*/
+	{ .compatible = "picovr,nordic" },
 	{},
 };
 MODULE_DEVICE_TABLE(of, spidev_dt_ids);
@@ -868,8 +932,7 @@ static int spidev_probe(struct spi_device *spi)
 	struct spidev_data	*spidev;
 	int			status;
 	unsigned long		minor;
-	struct device_node *np = spi->dev.of_node;/*Add by PICO_Driver clark.tian for task42623: Ble-Mcu-52840 spi debug*/
-	int 			ret;
+	struct device_node *np = spi->dev.of_node;
 	/*
 	 * spidev should never be referenced in DT without a specific
 	 * compatible string, it is a Linux implementation thing
@@ -880,47 +943,8 @@ static int spidev_probe(struct spi_device *spi)
 		WARN_ON(spi->dev.of_node &&
 			!of_match_device(spidev_dt_ids, &spi->dev));
 	}
-	/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --start--*/
-	if((gpio = of_get_named_gpio(np, "gpio", 0)) < 0){
-			printk("of_get_named_gpio ultrasonic_gpio error!\n");
-			return gpio;
-	}
-	if((ret = request_irq(gpio_to_irq(gpio), ultrasonic_interrupt,IRQF_TRIGGER_RISING, "ultrasonic irq", spidev)) < 0)
-	{
-		printk("request_irq error\n");
-	}else{
-		printk("request_irq succeed\n");
-	}
-	if((ret = gpio_direction_input(gpio)) < 0)
-	{
-		printk("gpio_direction_input gpio1 error\n");
-	}
 
-	if((rfic_io2_gpio = of_get_named_gpio(np, "rfic-io2-gpio", 0)) < 0){
-			printk("of_get_named_gpio rfic-io2-gpio error!\n");
-			return rfic_io2_gpio;
-	}
-	if (gpio_is_valid(rfic_io2_gpio)) {
-		if (gpio_request(rfic_io2_gpio, "rfic_io2")){
-			dev_dbg(&spi->dev, "rfic_io2 not available\n");
-		}else{
-			 gpio_direction_output(rfic_io2_gpio, 0);
-			gpio_set_value(rfic_io2_gpio, 0);
-		}
-	}
-	if((rfic_io3_gpio = of_get_named_gpio(np, "rfic-io3-gpio", 0)) < 0){
-			printk("of_get_named_gpio rfic-io3-gpio error!\n");
-			return rfic_io3_gpio;
-	}
-	if (gpio_is_valid(rfic_io3_gpio)) {
-		if (gpio_request(rfic_io3_gpio, "rfic_io3")){
-			dev_dbg(&spi->dev, "rfic_io3 not available\n");
-		}else{
-			 gpio_direction_output(rfic_io3_gpio, 0);
-			 gpio_set_value(rfic_io3_gpio, 0);
-		}
-	}
-	/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --end--*/
+
 	spidev_probe_acpi(spi);
 
 	/* Allocate driver data */
@@ -930,10 +954,48 @@ static int spidev_probe(struct spi_device *spi)
 
 	/* Initialize the driver data */
 	spidev->spi = spi;
+	if((spidev->station_boot = of_get_named_gpio(np, "rfic-io3-gpio", 0)) < 0){
+			dev_err(&spi->dev, "get rfic-io3-gpio error!\n");
+			return spidev->station_boot;
+	}
+	if (gpio_is_valid(spidev->station_boot)) {
+		if (gpio_request(spidev->station_boot, "rfic_io3")){
+			dev_err(&spi->dev, "rfic_io3 not available\n");
+		}else{
+			 gpio_direction_output(spidev->station_boot, 0);
+			 gpio_set_value(spidev->station_boot, 0);
+		}
+	}
 	spin_lock_init(&spidev->spi_lock);
 	mutex_init(&spidev->buf_lock);
 
 	INIT_LIST_HEAD(&spidev->device_entry);
+	init_waitqueue_head(&spidev->fifo_proc_list);
+	status = kfifo_alloc(&spidev->fifo, SPIDEV_KFIFO_SIZE, GFP_KERNEL);
+	if (status) {
+		dev_err(&spi->dev, "spidev: kfifo_alloc failed\n");
+		return status;
+	}
+
+	//alloc rx_buffer
+	if (!spidev->rx_buffer) {
+		spidev->rx_buffer = kmalloc(bufsiz, GFP_KERNEL);
+		if (!spidev->rx_buffer) {
+			dev_dbg(&spidev->spi->dev, "open/ENOMEM\n");
+			status = -ENOMEM;
+			return status;
+		}
+	}
+
+        //alloc tx_buffer
+	if (!spidev->tx_buffer) {
+		spidev->tx_buffer = kmalloc(bufsiz, GFP_KERNEL);
+		if (!spidev->tx_buffer) {
+			dev_dbg(&spidev->spi->dev, "open/ENOMEM\n");
+			status = -ENOMEM;
+			return status;
+		}
+	}
 
 	/* If we can allocate a minor number, hook up this device.
 	 * Reusing minors is fine so long as udev or mdev is working.
@@ -958,16 +1020,16 @@ static int spidev_probe(struct spi_device *spi)
 	}
 	mutex_unlock(&device_list_lock);
 	spidev->speed_hz = spi->max_speed_hz;
-	/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --start--*/
-	pvr_dev = spidev;
-	spin_lock_init(&spi_status_lock);
-	/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --end--*/
 
 	if (status == 0)
 		spi_set_drvdata(spi, spidev);
 	else
 		kfree(spidev);
 
+	if((spidev->station_irq = of_get_named_gpio(np, "gpio", 0)) < 0){
+		dev_err(&spi->dev, "get station irq error!\n");
+		return spidev->station_irq;
+	}
 	return status;
 }
 
@@ -982,10 +1044,15 @@ static int spidev_remove(struct spi_device *spi)
 
 	/* prevent new opens */
 	mutex_lock(&device_list_lock);
-	/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --start--*/
-	gpio_free(gpio);
-	free_irq(gpio_to_irq(gpio),NULL);
-	/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --end--*/
+	gpio_free(spidev->station_boot);
+	gpio_free(spidev->station_irq);
+
+	kfree(spidev->tx_buffer);
+	spidev->tx_buffer = NULL;
+
+	kfree(spidev->rx_buffer);
+	spidev->rx_buffer = NULL;
+
 	list_del(&spidev->device_entry);
 	device_destroy(spidev_class, spidev->devt);
 	clear_bit(MINOR(spidev->devt), minors);
@@ -996,9 +1063,30 @@ static int spidev_remove(struct spi_device *spi)
 	return 0;
 }
 
+static int spidev_resume(struct device *dev)
+{
+        struct spidev_data *spidev  = dev_get_drvdata(dev);
+        enable_irq(spidev->station_irq);
+        dev_info(&spidev->spi->dev, "spidev resume\n");
+	return 0;
+}
+
+static int spidev_suspend(struct device *dev)
+{
+        struct spidev_data *spidev  = dev_get_drvdata(dev);
+        disable_irq(spidev->station_irq);
+        dev_info(&spidev->spi->dev, "spidev suspend\n");
+	return 0;
+}
+
+static const struct dev_pm_ops spidev_pm_ops = {
+	SET_SYSTEM_SLEEP_PM_OPS(spidev_suspend, spidev_resume)
+};
+
 static struct spi_driver spidev_spi_driver = {
 	.driver = {
 		.name =		"spidev",
+		.pm = &spidev_pm_ops,
 		.of_match_table = of_match_ptr(spidev_dt_ids),
 		.acpi_match_table = ACPI_PTR(spidev_acpi_ids),
 	},

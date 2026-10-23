@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <asm/dma-iommu.h>
@@ -781,7 +784,7 @@ static int __read_queue(struct cvp_iface_q_info *qinfo, u8 *packet,
 	u32 *read_ptr;
 	u32 receive_request = 0;
 	u32 read_idx, write_idx;
-		int rc = 0;
+	int rc = 0;
 
 	if (!qinfo || !packet || !pb_tx_req_is_set) {
 		dprintk(CVP_ERR, "Invalid Params\n");
@@ -871,6 +874,13 @@ static int __read_queue(struct cvp_iface_q_info *qinfo, u8 *packet,
 					(u8 *)qinfo->q_array.align_virtual_addr,
 					new_read_idx << 2);
 		}
+		/*
+		 * Copy back the validated size to avoid security issue. As we are reading
+		 * the packet from a shared queue, there is a possibility to get the
+		 * packet->size data corrupted of shared queue by mallicious FW.
+		 */
+		*((u32 *) packet) = packet_size_in_words << 2;
+
 	} else {
 		dprintk(CVP_WARN,
 			"BAD packet received, read_idx: %#x, pkt_size: %d\n",
@@ -2674,7 +2684,8 @@ static int iris_hfi_session_send(void *sess,
 		struct cvp_kmd_hfi_packet *in_pkt)
 {
 	int rc = 0;
-	struct cvp_kmd_hfi_packet pkt;
+	/*liubo@pico camera 20220824 bugfix: hfi send package stack overflow*/
+	struct cvp_kmd_hfi_packet *pkt;
 	struct cvp_hal_session *session = sess;
 	struct iris_hfi_device *device;
 
@@ -2684,21 +2695,25 @@ static int iris_hfi_session_send(void *sess,
 	}
 
 	device = session->device;
+	/*liubo@pico camera 20220824 bugfix: hfi send package stack overflow*/
+	pkt = device->g_pkt;
 	mutex_lock(&device->lock);
 
 	if (!__is_session_valid(device, session, __func__)) {
 		rc = -ECONNRESET;
 		goto err_send_pkt;
 	}
+	/*liubo@pico camera 20220824 bugfix: hfi send package stack overflow*/
 	rc = call_hfi_pkt_op(device, session_send,
-			&pkt, session, in_pkt);
+			pkt, session, in_pkt);
 	if (rc) {
 		dprintk(CVP_ERR,
 				"failed to create pkt\n");
 		goto err_send_pkt;
 	}
 
-	if (__iface_cmdq_write(session->device, &pkt))
+	/*liubo@pico camera 20220824 bugfix: hfi send package stack overflow*/
+	if (__iface_cmdq_write(session->device, pkt))
 		rc = -ENOTEMPTY;
 
 err_send_pkt:
@@ -4867,6 +4882,13 @@ static struct iris_hfi_device *__add_device(u32 device_id,
 		dprintk(CVP_ERR, "failed to allocate new device\n");
 		goto exit;
 	}
+	/*liubo@pico camera 20220824 bugfix: hfi send package stack overflow*/
+	hdevice->g_pkt = kzalloc(sizeof(struct cvp_kmd_hfi_packet), GFP_KERNEL);
+	if (!hdevice->g_pkt) {
+		dprintk(CVP_ERR, "failed to allocate global cvp_kmd_hfi_packet");
+		kfree(hdevice);
+		goto exit;
+	}
 
 	hdevice->response_pkt = kmalloc_array(cvp_max_packets,
 				sizeof(*hdevice->response_pkt), GFP_KERNEL);
@@ -4961,6 +4983,8 @@ void cvp_iris_hfi_delete_device(void *device)
 	kfree(dev->cvp_hal_data);
 	kfree(dev->response_pkt);
 	kfree(dev->raw_packet);
+	/*liubo@pico camera 20220824 bugfix: hfi send package stack overflow*/
+	kfree(dev->g_pkt);
 	kfree(dev);
 }
 

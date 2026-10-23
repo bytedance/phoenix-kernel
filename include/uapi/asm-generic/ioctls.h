@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note */
+// This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+// affiliates on 2022/10/15
 #ifndef __ASM_GENERIC_IOCTLS_H
 #define __ASM_GENERIC_IOCTLS_H
 
@@ -99,16 +101,20 @@
 #define TIOCMIWAIT	0x545C	/* wait for a change on serial input line(s) */
 #define TIOCGICOUNT	0x545D	/* read serial port inline interrupt counts */
 
-#define GDMCU_SET_POWER_STATE           0x545E  /*  Set gp mcu power starte */
-#define GDMCU_SET_BOOT_GPIO_STATE    0x545F /*  Set gd mcu boot gpio state */
-#define GDMCU_SET_RESET_GPIO_STATE    0x5460 /*  Set gd mcu boot gpio state */
-#define GDMCU_SET_SYNC_GPIO_STATE    0x5461 /*  Set gd mcu sync gpio state */
+#define GDMCU_SET_POWER_STATE           0x545E /*  Set gp mcu power starte */
+#define GDMCU_SET_BOOT_GPIO_STATE    	0x545F /*  Set gd mcu boot gpio state */
+#define GDMCU_SET_RESET_GPIO_STATE    	0x5460 /*  Set gd mcu boot gpio state */
+#define GDMCU_SET_SYNC_GPIO_STATE    	0x5461 /*  Set gd mcu sync gpio state */
+#define STATION_BOOT_GPIO 		0x5462 
+#define STATION_PWR_CTR_GPIO 		0x5463
+#define STATION_PWR 			0x5464
+#define STATION_CHIP_EN_CTR 		0x5465
 /*
  * Some arches already define FIOQSIZE due to a historical
  * conflict with a Hayes modem-specific ioctl value.
  */
 #ifndef FIOQSIZE
-# define FIOQSIZE	0x5462
+# define FIOQSIZE	0x5466
 #endif
 
 /* Used for packet mode */

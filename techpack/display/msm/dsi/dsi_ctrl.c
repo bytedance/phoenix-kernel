@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/of_device.h>
@@ -21,6 +24,7 @@
 #include "dsi_catalog.h"
 
 #include "sde_dbg.h"
+#include "display_tracepoint.h"
 
 #define DSI_CTRL_DEFAULT_LABEL "MDSS DSI CTRL"
 
@@ -330,6 +334,8 @@ static void dsi_ctrl_dma_cmd_wait_for_done(struct work_struct *work)
 		} else {
 			DSI_CTRL_ERR(dsi_ctrl,
 					"Command transfer failed\n");
+			lcd_error_point.flags = 1;
+			lcd_error_point.cmd_transfer_dma_err++;
 		}
 		dsi_ctrl_disable_status_interrupt(dsi_ctrl,
 					DSI_SINT_CMD_MODE_DMA_DONE);
@@ -2477,6 +2483,8 @@ static bool dsi_ctrl_check_for_spurious_error_interrupts(
 	if ((jiffies_now - dsi_ctrl->jiffies_start) < intr_check_interval) {
 		if (dsi_ctrl->error_interrupt_count > interrupt_threshold) {
 			DSI_CTRL_WARN(dsi_ctrl, "Detected spurious interrupts on dsi ctrl\n");
+			lcd_error_point.flags = 1;
+			lcd_error_point.dsi_spurious_err++;
 			return true;
 		}
 	} else {
@@ -2503,9 +2511,12 @@ static void dsi_ctrl_handle_error_status(struct dsi_ctrl *dsi_ctrl,
 					error);
 
 	/* DTLN PHY error */
-	if (error & 0x3000E00)
+	if (error & 0x3000E00) {
 		DSI_CTRL_ERR(dsi_ctrl, "dsi PHY contention error: 0x%lx\n",
 				error);
+		lcd_error_point.flags = 1;
+		lcd_error_point.dsi_phy_cont_err++;
+	}
 
 	/* ignore TX timeout if blpp_lp11 is disabled */
 	if (dsi_ctrl->host_config.panel_mode == DSI_OP_VIDEO_MODE &&
@@ -2524,6 +2535,8 @@ static void dsi_ctrl_handle_error_status(struct dsi_ctrl *dsi_ctrl,
 							0, 0, 0, 0);
 			}
 		}
+		lcd_error_point.flags = 1;
+		lcd_error_point.dsi_lp_rx_timeout++;
 		DSI_CTRL_ERR(dsi_ctrl, "tx timeout error: 0x%lx\n", error);
 	}
 
@@ -2540,6 +2553,8 @@ static void dsi_ctrl_handle_error_status(struct dsi_ctrl *dsi_ctrl,
 						cb_info.event_idx,
 						dsi_ctrl->cell_index,
 						0, 0, 0, 0);
+			lcd_error_point.flags = 1;
+			lcd_error_point.dsi_fifo_overflow++;
 			DSI_CTRL_ERR(dsi_ctrl, "dsi FIFO OVERFLOW error: 0x%lx\n",
 					error);
 		}
@@ -2554,17 +2569,25 @@ static void dsi_ctrl_handle_error_status(struct dsi_ctrl *dsi_ctrl,
 						dsi_ctrl->cell_index,
 						0, 0, 0, 0);
 		}
+		lcd_error_point.flags = 1;
+		lcd_error_point.dsi_fifo_underflow++;
 		DSI_CTRL_ERR(dsi_ctrl, "dsi FIFO UNDERFLOW error: 0x%lx\n",
 				error);
 	}
 
 	/* DSI PLL UNLOCK error */
-	if (error & BIT(8))
+	if (error & BIT(8)) {
 		DSI_CTRL_ERR(dsi_ctrl, "dsi PLL unlock error: 0x%lx\n", error);
+		lcd_error_point.flags = 1;
+		lcd_error_point.dsi_pll_unlock_err++;
+	}
 
 	/* ACK error */
-	if (error & 0xF)
+	if (error & 0xF) {
 		DSI_CTRL_ERR(dsi_ctrl, "ack error: 0x%lx\n", error);
+		lcd_error_point.flags = 1;
+		lcd_error_point.dsi_ack_err++;
+	}
 
 	/*
 	 * DSI Phy can go into bad state during ESD influence. This can
@@ -3183,14 +3206,21 @@ int dsi_ctrl_cmd_transfer(struct dsi_ctrl *dsi_ctrl,
 
 	if (flags & DSI_CTRL_CMD_READ) {
 		rc = dsi_message_rx(dsi_ctrl, msg, flags);
-		if (rc <= 0)
+		if (rc <= 0) {
 			DSI_CTRL_ERR(dsi_ctrl, "read message failed read length, rc=%d\n",
 					rc);
+			lcd_error_point.flags = 1;
+                        lcd_error_point.cmd_transfer_read_err++;
+
+		}
 	} else {
 		rc = dsi_message_tx(dsi_ctrl, msg, flags);
-		if (rc)
+		if (rc) {
 			DSI_CTRL_ERR(dsi_ctrl, "command msg transfer failed, rc = %d\n",
 					rc);
+			lcd_error_point.flags = 1;
+                        lcd_error_point.cmd_transfer_err++;
+		}
 	}
 
 	dsi_ctrl_update_state(dsi_ctrl, DSI_CTRL_OP_CMD_TX, 0x0);

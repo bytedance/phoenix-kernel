@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include "cam_sync_util.h"
+#include <media/cam_req_mgr.h>
+
+#ifdef __CAMERA_EDITOR__
+/*added by liubo@pico 20221128, add pico bridge*/
+#include "cam_subdevice_hub.h"
+#endif
 
 int cam_sync_util_find_and_set_empty_row(struct sync_device *sync_dev,
 	long *idx)
@@ -384,6 +393,10 @@ void cam_sync_util_send_v4l2_event(uint32_t id,
 	v4l2_event_queue(sync_dev->vdev, &event);
 	CAM_DBG(CAM_SYNC, "send v4l2 event for sync_obj :%d",
 		sync_obj);
+#ifdef __CAMERA_EDITOR__
+	/*added by liubo@pico 20221128, add pico bridge, handle event*/
+	cam_device_hub_handle_event(sync_dev->vdev, &event);
+#endif
 }
 
 int cam_sync_util_update_parent_state(struct sync_table_row *parent_row,

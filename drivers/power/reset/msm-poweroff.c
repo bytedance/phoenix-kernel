@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2013-2019, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/delay.h>
@@ -68,8 +71,12 @@ static void scm_disable_sdi(void);
 static int download_mode = 1;
 static struct kobject dload_kobj;
 
-static int in_panic;
+int in_panic;
+#ifdef BSP_BUILD_MOL_LINE
+static int dload_type = SCM_DLOAD_MINIDUMP;
+#else
 static int dload_type = SCM_DLOAD_FULLDUMP;
+#endif
 static void *dload_mode_addr;
 static bool dload_mode_enabled;
 static void *emergency_dload_mode_addr;

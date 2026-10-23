@@ -125,6 +125,9 @@
  * This gives us an approximation of pressure that is practical
  * cost-wise, yet way more sensitive and accurate than periodic
  * sampling of the aggregate task states would be.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include "../workqueue_internal.h"
@@ -839,7 +842,11 @@ static struct psi_group *iterate_groups(struct task_struct *task, void **iter)
 	struct cgroup *cgroup = NULL;
 
 	if (!*iter)
+#ifdef CONFIG_PSI_CGROUP_V1
+		cgroup = task_cgroup(task, cpuset_cgrp_id);
+#else
 		cgroup = task->cgroups->dfl_cgrp;
+#endif
 	else if (*iter == &psi_system)
 		return NULL;
 	else
@@ -1049,6 +1056,56 @@ void cgroup_move_task(struct task_struct *task, struct css_set *to)
 	task_rq_unlock(rq, task, &rf);
 }
 #endif /* CONFIG_CGROUPS */
+
+#ifdef CONFIG_BSP_KMEMIND
+#include "../../drivers/bytedance/kmem_indicators.h"
+int kmemind_psi(void)
+{
+	unsigned int tmp1, tmp2;
+	u64 now;
+
+	/* Update averages before reporting them */
+	mutex_lock(&psi_system.avgs_lock);
+	now = sched_clock();
+	collect_percpu_times(&psi_system, PSI_AVGS, NULL);
+	if (now >= psi_system.avg_next_update)
+		psi_system.avg_next_update = update_averages(&psi_system, now);
+	mutex_unlock(&psi_system.avgs_lock);
+
+	/* IO psi: avg10&total: some and full: */
+	tmp1 = LOAD_INT(psi_system.avg[PSI_IO*2][0]);
+	tmp2 = LOAD_FRAC(psi_system.avg[PSI_IO*2][0]);
+	kmemind.psi.iosavg10 = (unsigned short)(tmp1*100 + tmp2);
+
+	tmp1 = LOAD_INT(psi_system.avg[PSI_IO*2 + 1][0]);
+	tmp2 = LOAD_FRAC(psi_system.avg[PSI_IO*2 + 1][0]);
+	kmemind.psi.iofavg10 = (unsigned short)(tmp1*100 + tmp2);
+
+	kmemind.psi.iostotal = div_u64(psi_system.total[PSI_AVGS][PSI_IO*2], NSEC_PER_USEC);
+	kmemind.psi.ioftotal = div_u64(psi_system.total[PSI_AVGS][PSI_IO*2 + 1], NSEC_PER_USEC);
+
+	/* memory psi: avg10&total: some and full: */
+	tmp1 = LOAD_INT(psi_system.avg[PSI_MEM*2][0]);
+	tmp2 = LOAD_FRAC(psi_system.avg[PSI_MEM*2][0]);
+	kmemind.psi.msavg10 = (unsigned short)(tmp1*100 + tmp2);
+
+	tmp1 = LOAD_INT(psi_system.avg[PSI_MEM*2 + 1][0]);
+	tmp2 = LOAD_FRAC(psi_system.avg[PSI_MEM*2 + 1][0]);
+	kmemind.psi.mfavg10 = (unsigned short)(tmp1*100 + tmp2);
+
+	kmemind.psi.mstotal = div_u64(psi_system.total[PSI_AVGS][PSI_MEM*2], NSEC_PER_USEC);
+	kmemind.psi.mftotal = div_u64(psi_system.total[PSI_AVGS][PSI_MEM*2 + 1], NSEC_PER_USEC);
+
+	/* cpu psi: avg10&total: only some */
+	tmp1 = LOAD_INT(psi_system.avg[PSI_CPU*2][0]);
+	tmp2 = LOAD_FRAC(psi_system.avg[PSI_CPU*2][0]);
+	kmemind.psi.csavg10 = (unsigned short)(tmp1*100 + tmp2);
+
+	kmemind.psi.cstotal = div_u64(psi_system.total[PSI_AVGS][PSI_CPU*2], NSEC_PER_USEC);
+
+	return 0;
+}
+#endif
 
 int psi_show(struct seq_file *m, struct psi_group *group, enum psi_res res)
 {

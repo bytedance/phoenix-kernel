@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2012-2014,2018-2020 The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #ifndef __KGSL_SYNC_H
 #define __KGSL_SYNC_H
@@ -67,11 +70,25 @@ struct kgsl_sync_fence_cb {
 	bool (*func)(void *priv);
 };
 
+struct kgsl_syncsource {
+	struct kref refcount;
+	char name[32];
+	int id;
+	struct kgsl_process_private *private;
+	struct list_head child_list_head;
+	spinlock_t lock;
+};
+
+struct kgsl_syncsource_fence {
+	struct dma_fence fence;
+	struct kgsl_syncsource *parent;
+	struct list_head child_list;
+};
+
 struct kgsl_device_private;
 struct kgsl_drawobj_sync_event;
 struct event_fence_info;
 struct kgsl_process_private;
-struct kgsl_syncsource;
 
 #if defined(CONFIG_SYNC_FILE)
 int kgsl_add_fence_event(struct kgsl_device *device,

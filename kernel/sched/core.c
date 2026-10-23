@@ -4,6 +4,9 @@
  *  Core kernel scheduler code and related syscalls
  *
  *  Copyright (C) 1991-2002  Linus Torvalds
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #include "sched.h"
 
@@ -25,6 +28,10 @@
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/sched.h>
+
+#ifdef CONFIG_CPUSET_PROMOTION
+#include "cpuset_promotion.h"
+#endif
 
 DEFINE_PER_CPU_SHARED_ALIGNED(struct rq, runqueues);
 
@@ -905,8 +912,20 @@ static inline bool is_per_cpu_kthread(struct task_struct *p)
  */
 static inline bool is_cpu_allowed(struct task_struct *p, int cpu)
 {
+#ifdef CONFIG_CPUSET_PROMOTION
+	cpumask_t tmask;
+	if (isTaskCpusetPromotion(p)) {
+		cpumask_or(&tmask, &p->cpus_allowed, &(CPU_PROMOTION_MASK));
+		if (!cpumask_test_cpu(cpu, &tmask))
+			return false;
+	}
+	else
+		if (!cpumask_test_cpu(cpu, &p->cpus_allowed))
+			return false;
+#else
 	if (!cpumask_test_cpu(cpu, &p->cpus_allowed))
 		return false;
+#endif
 
 	if (is_per_cpu_kthread(p))
 		return cpu_online(cpu);
@@ -1212,6 +1231,31 @@ void set_task_cpu(struct task_struct *p, unsigned int new_cpu)
 		perf_event_task_migrate(p);
 
 		fixup_busy_time(p, new_cpu);
+#ifdef CONFIG_CPUSET_PROMOTION
+		if (unlikely(isTaskCpusetPromotion(p))) {
+			if (cpumask_test_cpu(task_cpu(p), &p->cpus_allowed)
+				&& !cpumask_test_cpu(new_cpu, &p->cpus_allowed)) {
+			  p->se.soft_migrate = 1;
+			  p->se.soft_migrate_state = 1;
+			} else if (cpumask_test_cpu(new_cpu, &p->cpus_allowed)
+				&& !cpumask_test_cpu(task_cpu(p), &p->cpus_allowed)) {
+			  p->se.soft_migrate = 0;
+			  p->se.soft_migrate_state = 2;
+			}
+		}
+		else if (unlikely(isTaskPerfFirst(p))) {
+			if (!cpumask_test_cpu(task_cpu(p), &(CPU_PERF_AVOIDANCE_MASK)) &&
+					cpumask_test_cpu(new_cpu, &(CPU_PERF_AVOIDANCE_MASK))) {
+				p->se.soft_migrate = 1;
+				p->se.soft_migrate_state = 1;
+			}
+			else if (cpumask_test_cpu(task_cpu(p), &(CPU_PERF_AVOIDANCE_MASK)) &&
+					!cpumask_test_cpu(new_cpu, &(CPU_PERF_AVOIDANCE_MASK))) {
+				p->se.soft_migrate = 0;
+				p->se.soft_migrate_state = 2;
+			}
+		}
+#endif
 	}
 
 	__set_task_cpu(p, new_cpu);
@@ -2307,6 +2351,10 @@ static void __sched_fork(unsigned long clone_flags, struct task_struct *p)
 	p->capture_control = NULL;
 #endif
 	init_numa_balancing(clone_flags, p);
+#ifdef CONFIG_CPUSET_PROMOTION
+	p->se.soft_migrate		= 0;
+	p->se.soft_migrate_state	= 0;
+#endif
 }
 
 DEFINE_STATIC_KEY_FALSE(sched_numa_balancing);
@@ -2444,6 +2492,9 @@ int sched_fork(unsigned long clone_flags, struct task_struct *p)
 	//Smt:[FEAT_UI_PRIORITY] {@
 #ifdef CONFIG_UI_FIRST
 	p->ui_priority = 0;
+#endif
+#ifdef CONFIG_CPUSET_PROMOTION
+	p->cpuset_promotion = 0;
 #endif
 	//@}
 
@@ -3691,7 +3742,11 @@ static void __sched notrace __schedule(bool preempt)
 		++*switch_count;
 
 		trace_sched_switch(preempt, prev, next);
-
+#ifdef CONFIG_CPUSET_PROMOTION
+		if (prev->on_rq == 0) {
+			prev->cpuset_promotion = (prev->cpuset_promotion & 0xF0) | ((prev->cpuset_promotion & 0xF0) >> 4);
+		}
+#endif
 		/* Also unlocks the rq: */
 		rq = context_switch(rq, prev, next, &rf);
 	} else {
@@ -4448,7 +4503,6 @@ recheck:
 	 */
 	rq = task_rq_lock(p, &rf);
 	update_rq_clock(rq);
-
 	/*
 	 * Changing the policy of the stop threads its a very bad idea:
 	 */
@@ -4587,6 +4641,10 @@ static int _sched_setscheduler(struct task_struct *p, int policy,
 		.sched_priority = param->sched_priority,
 		.sched_nice	= PRIO_TO_NICE(p->static_prio),
 	};
+#ifdef CONFIG_CPUSET_PROMOTION
+	struct rq_flags rf;
+	struct rq *rq;
+#endif
 	//Smt:[FEAT_UI_PRIORITY] {@
 #ifdef CONFIG_UI_FIRST
 	if (param->sched_priority > 0xFFFF) {
@@ -4594,8 +4652,55 @@ static int _sched_setscheduler(struct task_struct *p, int policy,
 
 		if (val == 0xFF)
 			p->ui_priority = 0;
+#ifndef CONFIG_CPUSET_PROMOTION
 		else
 			p->ui_priority = val & 0xFF;
+#else
+		else if ((val & 0xFF0) == 0) {
+			p->ui_priority = val & 0xFF;
+		}
+		else {
+			if (capable(CAP_SYS_NICE)) {
+				if ((val >> 8) == 0) {
+					//no perf mode operation
+					int8_t disable_val = (val & 0xF0) >> 6;
+
+					printk(KERN_INFO "cpuset_promotion comm %s pid %d val %d\n", p->comm, p->pid, val);
+					rq = task_rq_lock(p, &rf);
+					update_rq_clock(rq);
+					if (disable_val != 0) {
+						int8_t orig_cpuset_promotion = p->cpuset_promotion;
+						p->cpuset_promotion &= ~(0x3 << 4);//clean enable bit in cpuset_promotion
+						//((disable_val << 4) ^ 0x30) is to translate disable bit, if disable bit is 1 then result bit is 0,
+						//use this translate result do operation '&' with the enable bit, outcome the final enable bit.
+						p->cpuset_promotion |= ((disable_val << 4) ^ 0x30) & (orig_cpuset_promotion & 0x30);
+					}
+					else {
+						if (cpumask_intersects(&p->cpus_allowed, &CPU_SMALL_CORE_MASK)) {
+							p->cpuset_promotion = (p->cpuset_promotion & 0xF) | (val & 0xF0);
+						}
+					}
+					task_rq_unlock(rq, p, &rf);
+				}
+				else {
+					//handle perf mode operation
+					int8_t disable_val = (val & 0xC00) >> 10;
+					printk(KERN_INFO "cpuset_promotion perf mode comm %s pid %d val %d\n", p->comm, p->pid, val);
+					rq = task_rq_lock(p, &rf);
+					update_rq_clock(rq);
+					if (disable_val != 0) {
+						int8_t orig_cpuset_promotion = p->cpuset_promotion;
+						p->cpuset_promotion &= ~(0x3 << 6);//clean enable bit in cpuset_promotion
+						p->cpuset_promotion |= ((disable_val << 6) ^ (0x3 << 6)) & (orig_cpuset_promotion & (0x3 << 6));
+					}
+					else {
+						p->cpuset_promotion = (p->cpuset_promotion & 0x3F) | (((val >> 8) << 6) & 0xC0);
+					}
+					task_rq_unlock(rq, p, &rf);
+				}
+			}
+		}
+#endif
 		return 0;
 	}
 #endif
@@ -4637,26 +4742,37 @@ int sched_setattr_nocheck(struct task_struct *p, const struct sched_attr *attr)
 	return __sched_setscheduler(p, attr, false, true);
 }
 
+#define PRI_PROMOTED_THRESHOLD 21
 int sched_save_priority_and_promote(struct sched_attr *attr)
 {
-	struct sched_attr new_attr;
-	int retval;
+	struct sched_attr new_attr = {0};
+
+	if (attr == NULL)
+		return -EINVAL;
+
+	memset(attr, 0, sizeof(struct sched_attr));
+
+	if (task_has_dl_policy(current))
+		return -EPERM;
+	else if (task_has_rt_policy(current)) {
+		if (current->rt_priority >= PRI_PROMOTED_THRESHOLD)
+			return -EPERM;
+		else
+			attr->sched_priority = current->rt_priority;
+	} else
+		attr->sched_nice = task_nice(current);
 
 	attr->size = SCHED_ATTR_SIZE_VER0;
 	attr->sched_policy = current->policy;
-	if (task_has_dl_policy(current))
-		__getparam_dl(current, attr);
-	else if (task_has_rt_policy(current))
-		attr->sched_priority = current->rt_priority;
-	else
-		attr->sched_nice = task_nice(current);
+	if (current->sched_reset_on_fork == 1) {
+		attr->sched_flags |= SCHED_FLAG_RESET_ON_FORK;
+	}
 
-	memcpy(&new_attr, attr, sizeof(struct sched_attr));
-	new_attr.sched_policy=SCHED_FIFO;
-	new_attr.sched_priority=40;
-	new_attr.sched_nice=MAX_NICE;
-	retval = sched_setattr_nocheck(current, &new_attr);
-	return retval;
+	new_attr.size = SCHED_ATTR_SIZE_VER0;
+	new_attr.sched_policy = SCHED_FIFO;
+	new_attr.sched_priority = PRI_PROMOTED_THRESHOLD;
+	new_attr.sched_nice = MAX_NICE;
+	return sched_setattr_nocheck(current, &new_attr);
 }
 
 int sched_restore_priority(struct sched_attr *attr)
@@ -6702,6 +6818,9 @@ void __init sched_init(void)
 #endif /* CONFIG_SMP */
 		hrtick_rq_init(rq);
 		atomic_set(&rq->nr_iowait, 0);
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+		rq->promotion_task_count = 0;
+#endif
 	}
 
 	BUG_ON(alloc_related_thread_groups());
@@ -7788,6 +7907,39 @@ void sched_exit(struct task_struct *p)
 	free_task_load_ptrs(p);
 }
 #endif /* CONFIG_SCHED_WALT */
+
+#ifdef CONFIG_PROC_SCHED_METRICS
+
+DEFINE_STATIC_KEY_TRUE(sched_metrics_enable);
+
+void set_sched_metrics_enable_state(bool enabled)
+{
+	if (enabled)
+		static_branch_enable(&sched_metrics_enable);
+	else
+		static_branch_disable(&sched_metrics_enable);
+}
+
+int sysctl_sched_metrics_enable(struct ctl_table *table, int write,
+			 void __user *buffer, size_t *lenp, loff_t *ppos)
+{
+	struct ctl_table t;
+	int err;
+	int state = static_branch_likely(&sched_metrics_enable);
+
+	if (write && !capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	t = *table;
+	t.data = &state;
+	err = proc_dointvec_minmax(&t, write, buffer, lenp, ppos);
+	if (err < 0)
+		return err;
+	if (write)
+		set_sched_metrics_enable_state(state);
+	return err;
+}
+#endif
 
 //Smt:[FEAT_UI_PRIORITY] {@
 #if CONFIG_UI_FIRST

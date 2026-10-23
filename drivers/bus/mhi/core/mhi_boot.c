@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Copyright (c) 2018-2020, The Linux Foundation. All rights reserved. */
+/* Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
+ */
 
 #include <linux/debugfs.h>
 #include <linux/delay.h>
@@ -56,6 +60,8 @@ static void mhi_process_sfr(struct mhi_controller *mhi_cntrl,
 		}
 	}
 	sfr_buf[info->file_size] = '\0';
+
+	memcpy(mhi_cntrl->sfr_buf, sfr_buf, info->file_size > 127 ? 127 : info->file_size);
 
 	/* force sfr string to log in kernel msg */
 	MHI_ERR("%s\n", sfr_buf);

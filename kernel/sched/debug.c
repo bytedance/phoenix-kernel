@@ -8,6 +8,9 @@
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #include "sched.h"
 
@@ -548,8 +551,16 @@ void print_cfs_rq(struct seq_file *m, int cpu, struct cfs_rq *cfs_rq)
 			cfs_rq->avg.runnable_load_avg);
 	SEQ_printf(m, "  .%-30s: %lu\n", "util_avg",
 			cfs_rq->avg.util_avg);
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	SEQ_printf(m, "  .%-30s: %lu\n", "util_avg_cpusetpromotion",
+			cfs_rq->avg.util_avg_cpusetpromotion);
+#endif
 	SEQ_printf(m, "  .%-30s: %u\n", "util_est_enqueued",
 			cfs_rq->avg.util_est.enqueued);
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	SEQ_printf(m, "  .%-30s: %u\n", "util_est_enqueued_cpusetpromotion",
+			cfs_rq->avg.util_est.enqueued_cpusetpromotion);
+#endif
 	SEQ_printf(m, "  .%-30s: %ld\n", "removed.load_avg",
 			cfs_rq->removed.load_avg);
 	SEQ_printf(m, "  .%-30s: %ld\n", "removed.util_avg",
@@ -682,6 +693,10 @@ do {									\
 	P(walt_stats.nr_big_tasks);
 	SEQ_printf(m, "  .%-30s: %llu\n", "walt_stats.cumulative_runnable_avg",
 			rq->walt_stats.cumulative_runnable_avg_scaled);
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	SEQ_printf(m, "  .%-30s: %llu\n", "walt_stats.cumulative_runnable_avg_cpusetpromotion",
+			rq->walt_stats.cumulative_runnable_avg_scaled_cpusetpromotion);
+#endif
 #endif
 #undef P
 #undef PN

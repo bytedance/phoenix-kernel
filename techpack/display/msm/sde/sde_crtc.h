@@ -14,6 +14,9 @@
  *
  * You should have received a copy of the GNU General Public License along with
  * this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef _SDE_CRTC_H_
@@ -27,6 +30,7 @@
 #include "sde_kms.h"
 #include "sde_core_perf.h"
 #include "sde_hw_ds.h"
+#include "dsi_display.h"
 
 #define SDE_CRTC_NAME_SIZE	12
 
@@ -295,6 +299,8 @@ struct sde_crtc {
 	u64 play_count;
 	ktime_t vblank_cb_time;
 	ktime_t vblank_last_cb_time;
+	struct dsi_backlight_config vblank_last_cb_bl_config;
+	struct drm_display_mode vblank_last_cb_mode;
 	struct sde_crtc_fps_info fps_info;
 	struct device *sysfs_dev;
 	struct kernfs_node *vsync_event_sf;

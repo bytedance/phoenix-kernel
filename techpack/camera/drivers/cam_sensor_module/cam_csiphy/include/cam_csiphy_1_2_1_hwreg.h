@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef _CAM_CSIPHY_1_2_1_HWREG_H_
@@ -166,7 +169,7 @@ csiphy_reg_t csiphy_2ph_v1_2_1_reg[MAX_LANES][MAX_SETTINGS_PER_LANE] = {
 		{0x0884, 0x01, 0x00, CSIPHY_DEFAULT_PARAMS},
 	},
 };
-
+/*haiyun@pico camera 20221010 bugfix7009120: mipi combo mode clock error*/
 struct csiphy_reg_t
 	csiphy_2ph_v1_2_1_combo_mode_reg[MAX_LANES][MAX_SETTINGS_PER_LANE] = {
 	{
@@ -245,15 +248,30 @@ struct csiphy_reg_t
 		{0x042C, 0x01, 0x00, CSIPHY_DEFAULT_PARAMS},
 		{0x0434, 0x07, 0x00, CSIPHY_DEFAULT_PARAMS},
 		{0x0410, 0x02, 0x00, CSIPHY_DEFAULT_PARAMS},
+#ifdef __CAMERA_EDITOR__
+		{0x041C, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+#else
 		{0x041C, 0x08, 0x00, CSIPHY_DEFAULT_PARAMS},
+#endif
 		{0x043C, 0xB8, 0x00, CSIPHY_DEFAULT_PARAMS},
 		{0x0408, 0x10, 0x00, CSIPHY_SETTLE_CNT_LOWER_BYTE},
+#ifdef __CAMERA_EDITOR__
+		{0x0400, 0x9D, 0x00, CSIPHY_DEFAULT_PARAMS},
+#else
 		{0x0400, 0x8D, 0x00, CSIPHY_DEFAULT_PARAMS},
+#endif
 		{0x040C, 0x00, 0x00, CSIPHY_DNP_PARAMS},
 		{0x0438, 0xFE, 0x00, CSIPHY_DEFAULT_PARAMS},
 		{0x0414, 0x60, 0x00, CSIPHY_DEFAULT_PARAMS},
+#ifdef __CAMERA_EDITOR__
+		{0x0418, 0x02, 0x00, CSIPHY_DEFAULT_PARAMS},
+#endif
 		{0x0428, 0x0A, 0x00, CSIPHY_DEFAULT_PARAMS},
+#ifdef __CAMERA_EDITOR__
+		{0x0424, 0x01, 0x00, CSIPHY_DNP_PARAMS},
+#else
 		{0x0424, 0x00, 0x00, CSIPHY_DNP_PARAMS},
+#endif
 		{0x0800, 0x00, 0x00, CSIPHY_DNP_PARAMS},
 		{0x0884, 0x01, 0x00, CSIPHY_DNP_PARAMS},
 	},
@@ -275,7 +293,11 @@ struct csiphy_reg_t
 		{0x0638, 0x1F, 0x00, CSIPHY_DEFAULT_PARAMS},
 		{0x0614, 0x60, 0x00, CSIPHY_DEFAULT_PARAMS},
 		{0x0628, 0x0E, 0x00, CSIPHY_DEFAULT_PARAMS},
+#ifdef __CAMERA_EDITOR__
+		{0x0624, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
+#else
 		{0x0624, 0x01, 0x00, CSIPHY_DEFAULT_PARAMS},
+#endif
 		{0x0800, 0x00, 0x00, CSIPHY_DEFAULT_PARAMS},
 		{0x0884, 0x01, 0x00, CSIPHY_DEFAULT_PARAMS},
 	},

@@ -8,6 +8,9 @@
  *
  * This code is based on the analogous interface allowing user space to
  * manipulate wakelocks on Android.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/capability.h>

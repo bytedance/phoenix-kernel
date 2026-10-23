@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2012-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/kernel.h>
@@ -29,7 +32,11 @@
  * Sub System Restart design and 100 milliseconds timeout
  * is sufficient to make sure the Q6 will be ready.
  */
-#define Q6_READY_TIMEOUT_MS 100
+/* Pico-Audio Start: AUDIO_B00044: Optimized the issue of abnormal
+ * Audio work caused by Q6 ready timeout.
+ */
+#define Q6_READY_TIMEOUT_MS 1500
+/* Pico-Audio End: AUDIO_B00044 */
 
 #define ADSP_STATE_READY_TIMEOUT_MS 3000
 
@@ -642,6 +649,12 @@ EXPORT_SYMBOL(q6core_get_service_version);
 static int q6core_get_avcs_fwk_version(void)
 {
 	int ret = 0;
+	/* Pico-Audio Start: AUDIO_B00044: Optimized the issue of abnormal
+	 * Audio work caused by Q6 ready timeout.
+	 */
+	int adsp_ready = 0;
+	unsigned long timeout;
+	/* Pico-Audio End: AUDIO_B00044 */
 
 	mutex_lock(&(q6core_lcl.ver_lock));
 	pr_debug("%s: q6core_avcs_ver_info.status(%d)\n", __func__,
@@ -657,7 +670,20 @@ static int q6core_get_avcs_fwk_version(void)
 		break;
 	case VER_QUERY_UNATTEMPTED:
 		pr_debug("%s: Attempting AVCS FWK version query\n", __func__);
-		if (q6core_is_adsp_ready()) {
+		/* Pico-Audio Start: AUDIO_B00044: Optimized the issue of abnormal
+		 * Audio work caused by Q6 ready timeout.
+		 */
+		timeout = jiffies + msecs_to_jiffies(ADSP_STATE_READY_TIMEOUT_MS);
+		do {
+			adsp_ready = q6core_is_adsp_ready();
+			pr_debug("%s: ADSP Audio is %s", __func__,
+			       adsp_ready ? "ready" : "not ready");
+			if (adsp_ready)
+				break;
+			msleep(50);
+		} while (time_after(timeout, jiffies));
+		if (adsp_ready) {
+		/* Pico-Audio End: AUDIO_B00044 */
 			ret = q6core_send_get_avcs_fwk_ver_cmd();
 		} else {
 			pr_err("%s: ADSP is not ready to query version\n",

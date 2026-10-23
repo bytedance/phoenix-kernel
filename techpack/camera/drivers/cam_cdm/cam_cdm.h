@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef _CAM_CDM_H_
@@ -13,6 +16,10 @@
 #include <linux/mutex.h>
 #include <linux/workqueue.h>
 #include <linux/bug.h>
+#ifdef __CAMERA_EDITOR__
+/*Add by liubo.leoliu@pico camrea, 20220813, modify cdm workqueue using kthread poll(multi)*/
+#include <linux/kthread.h>
+#endif
 
 #include "cam_cdm_intf_api.h"
 #include "cam_soc_util.h"
@@ -196,6 +203,36 @@ struct cam_cdm_hw_mem {
 	size_t size;
 };
 
+#ifdef __CAMERA_EDITOR__
+/*Add by liubo.leoliu@pico camrea, 20220813, modify cdm workqueue using kthread poll(multi)*/
+struct cam_cdm_kthread_workqueue_payload
+{
+	struct kthread_worker *worker;                         //worker for this payload, thread
+	struct kthread_work work;                              //work for this payload, work
+
+	struct cam_cdm_work_payload *cdm_work_payload;         //original payload, set by cdm hwcore
+	struct cam_cdm_kthread_workqueue *kthread_workqueue;   //private data
+
+	work_func_t func;                                      //callback function
+
+	struct list_head free_node;                            //list for free node
+	struct list_head all_node;                             //list for all node
+
+};
+
+struct cam_cdm_kthread_workqueue
+{
+	int32_t num_thread;                 //num thread , meaning num of payloads
+
+	struct list_head payload_free_list; //free list
+	struct list_head payload_all_list;  //all list
+	struct kthread_worker **worker;     //worker
+
+	spinlock_t  global_spin_lock;       //spin lock for list
+
+};
+#endif
+
 /* struct cam_cdm - CDM hw device struct */
 struct cam_cdm {
 	uint32_t index;
@@ -204,7 +241,12 @@ struct cam_cdm {
 	enum cam_cdm_flags flags;
 	struct completion reset_complete;
 	struct completion bl_complete;
+#ifdef __CAMERA_EDITOR__
+	/*Add by liubo.leoliu@pico camrea, 20220813, modify cdm workqueue using kthread poll(multi)*/
+	struct cam_cdm_kthread_workqueue work_queue;
+#else
 	struct workqueue_struct *work_queue;
+#endif
 	struct list_head bl_request_list;
 	struct cam_hw_version version;
 	uint32_t hw_version;

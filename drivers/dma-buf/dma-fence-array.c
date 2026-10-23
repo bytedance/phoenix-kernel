@@ -15,6 +15,9 @@
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
  * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for
  * more details.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/export.h>
@@ -31,12 +34,45 @@ static const char *dma_fence_array_get_timeline_name(struct dma_fence *fence)
 	return "unbound";
 }
 
+bool irq_work_debug_print_stack_done;
+unsigned long irq_work_debug_stack[IRQ_STACK_SIZE/(sizeof(unsigned long))];
+__always_inline void irq_work_debug_print_stack(void)
+{
+	unsigned long *stack_base;
+	int i;
+	if (irq_work_debug_print_stack_done)
+		return;
+
+	irq_work_debug_print_stack_done = true;
+	stack_base = (unsigned long *)(((unsigned long)(&stack_base)) & (unsigned long)(~(IRQ_STACK_SIZE-1)));
+
+	for (i = 0; i < (IRQ_STACK_SIZE/(sizeof(unsigned long))); i++)
+		irq_work_debug_stack[i] = *(stack_base + i);
+
+	pr_err("irq_work_debug_stack on cpu%d:\n", smp_processor_id());
+	/* limit lines to be printed to 1500*/
+	i = (IRQ_STACK_SIZE - (6 * 1024))/(sizeof(unsigned long));
+	for (; i < (IRQ_STACK_SIZE/(sizeof(unsigned long))); i++)
+		pr_err("%016lX", irq_work_debug_stack[i]);
+	i = (IRQ_STACK_SIZE - (6 * 1024))/(sizeof(unsigned long));
+	for (; i < (IRQ_STACK_SIZE/(sizeof(unsigned long))); i++)
+		pr_err("%pS", irq_work_debug_stack[i]);
+}
+
 static void irq_dma_fence_array_work(struct irq_work *wrk)
 {
 	struct dma_fence_array *array = container_of(wrk, typeof(*array), work);
+	dma_fence_signal__D(&array->base);
+	if (unlikely(!irqs_disabled())) {
+		irq_work_debug_print_stack();
+		pr_err("%s(): fatal error: irq enabled after signaled\n", __func__);
+	}
 
-	dma_fence_signal(&array->base);
-	dma_fence_put(&array->base);
+	dma_fence_put__D(&array->base);
+	if (unlikely(!irqs_disabled())) {
+		irq_work_debug_print_stack();
+		pr_err("%s(): fatal error: irq enabled after put\n", __func__);
+	}
 }
 
 static void dma_fence_array_cb_func(struct dma_fence *f,

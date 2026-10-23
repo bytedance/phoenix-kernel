@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
+// This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+// affiliates on 2022/10/15
 /*
  * Provide a default dump_stack() function for architectures
  * which don't implement their own.
@@ -12,6 +14,7 @@
 #include <linux/atomic.h>
 #include <linux/kexec.h>
 #include <linux/utsname.h>
+#include <asm/exception.h>
 
 static char dump_stack_arch_desc_str[128];
 
@@ -110,7 +113,7 @@ retry:
 		goto retry;
 	}
 
-	__dump_stack();
+	CALL_ON_IRQ_STACK0(__dump_stack);
 
 	if (!was_locked)
 		atomic_set(&dump_lock, -1);

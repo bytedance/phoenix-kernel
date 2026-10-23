@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0
+// This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+// affiliates on 2022/10/15
 /*
  * Real-Time Scheduling Class (mapped to the SCHED_FIFO and SCHED_RR
  * policies)
  */
 #include "sched.h"
+
+#include <trace/events/sched.h>
 
 #include "pelt.h"
 
@@ -1330,6 +1334,17 @@ static void __enqueue_rt_entity(struct sched_rt_entity *rt_se, unsigned int flag
 		__set_bit(rt_se_prio(rt_se), array->bitmap);
 		rt_se->on_list = 1;
 	}
+
+	if (rt_entity_is_task(rt_se)) {
+		struct task_struct *tsk = rt_task_of(rt_se);
+		if (tsk) {
+			if (schedstat_val(tsk->se.statistics.block_start)) {
+				schedstat_set(tsk->se.statistics.block_start, 0);
+				trace_sched_blocked_reason(tsk);
+			}
+		}
+	}
+
 	rt_se->on_rq = 1;
 
 	inc_rt_tasks(rt_se, rt_rq);
@@ -1344,6 +1359,14 @@ static void __dequeue_rt_entity(struct sched_rt_entity *rt_se, unsigned int flag
 		WARN_ON_ONCE(!rt_se->on_list);
 		__delist_rt_entity(rt_se, array);
 	}
+
+	if ((flags & DEQUEUE_SLEEP) && rt_entity_is_task(rt_se)) {
+		struct task_struct *tsk = rt_task_of(rt_se);
+		if (tsk->state & TASK_UNINTERRUPTIBLE)
+			schedstat_set(tsk->se.statistics.block_start,
+				rq_clock(rq_of_rt_rq(rt_rq)));
+	}
+
 	rt_se->on_rq = 0;
 
 	dec_rt_tasks(rt_se, rt_rq);
@@ -2461,6 +2484,7 @@ static void switched_to_rt(struct rq *rq, struct task_struct *p)
 	 * If that current running task is also an RT task
 	 * then see if we can move to another run queue.
 	 */
+	p->rt.timeout = 0;
 	if (task_on_rq_queued(p) && rq->curr != p) {
 #ifdef CONFIG_SMP
 		if (p->nr_cpus_allowed > 1 && rq->rt.overloaded)

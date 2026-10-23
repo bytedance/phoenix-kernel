@@ -7,6 +7,9 @@
  * lifting
  *
  * Copyright IBM Corp. 2007-2010 Mel Gorman <mel@csn.ul.ie>
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #include <linux/cpu.h>
 #include <linux/swap.h>
@@ -24,6 +27,11 @@
 #include <linux/page_owner.h>
 #include <linux/psi.h>
 #include "internal.h"
+
+#ifdef CONFIG_BSP_KMEMIND
+#include <linux/sched/clock.h>
+#include "../drivers/bytedance/kmem_indicators.h"
+#endif
 
 #ifdef CONFIG_COMPACTION
 static inline void count_compact_event(enum vm_event_item item)
@@ -2640,6 +2648,9 @@ static int kcompactd(void *p)
 	struct task_struct *tsk = current;
 
 	const struct cpumask *cpumask = cpumask_of_node(pgdat->node_id);
+#ifdef CONFIG_BSP_KMEMIND
+	u64 t1, t2;
+#endif
 
 	if (!cpumask_empty(cpumask))
 		set_cpus_allowed_ptr(tsk, cpumask);
@@ -2657,7 +2668,17 @@ static int kcompactd(void *p)
 				kcompactd_work_requested(pgdat));
 
 		psi_memstall_enter(&pflags);
+#ifdef CONFIG_BSP_KMEMIND
+		if (kmemind_on)
+			t1 = sched_clock();
+#endif
 		kcompactd_do_work(pgdat);
+#ifdef CONFIG_BSP_KMEMIND
+		if (kmemind_on) {
+			t2 = sched_clock();
+			classify_type(KMEMIND_ASYNC_COMPACT, t2-t1);
+		}
+#endif
 		psi_memstall_leave(&pflags);
 	}
 

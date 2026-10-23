@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include "msm_vidc_common.h"
@@ -1116,6 +1119,24 @@ void msm_dcvs_reset(struct msm_vidc_inst *inst)
 	if (inst->session_type == MSM_VIDC_ENCODER) {
 		fmt = &inst->fmts[INPUT_PORT];
 	} else if (inst->session_type == MSM_VIDC_DECODER) {
+		/* Bytedance :{@
+		 * For greater than UHD, we adjust dcvs in range of [5 7 9].
+		 * Add 1 extra buffer after max_threshold(9) to avoid
+		 * grabbing consumer buffers.*/
+		struct v4l2_format *f = &inst->fmts[OUTPUT_PORT].v4l2_fmt;
+		if (res_is_greater_than(f->fmt.pix_mp.width,
+				f->fmt.pix_mp.height, 4096, 2160)) {
+			dcvs->min_threshold = DCVS_DEC_MIN_THRESHOLD;
+			dcvs->max_threshold = DCVS_DEC_MAX_THRESHOLD;
+			dcvs->dcvs_window =
+				dcvs->max_threshold < dcvs->min_threshold ? 0 :
+				dcvs->max_threshold - dcvs->min_threshold;
+			dcvs->nom_threshold = dcvs->min_threshold +
+				(dcvs->dcvs_window ?
+				 (dcvs->dcvs_window / 2) : 0);
+			return;
+		}
+		//@}
 		fmt = &inst->fmts[OUTPUT_PORT];
 	} else {
 		s_vpr_e(inst->sid, "%s: invalid session type %#x\n",

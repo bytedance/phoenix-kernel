@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include "cam_eeprom_dev.h"
@@ -9,8 +12,14 @@
 #include "cam_eeprom_core.h"
 #include "cam_debug_util.h"
 
+#ifdef __CAMERA_EDITOR__
+/*liubo@pico camera, 20230109 changed for release resource when process crashed*/
+long cam_eeprom_subdev_ioctl(struct v4l2_subdev *sd,
+	unsigned int cmd, void *arg)
+#else
 static long cam_eeprom_subdev_ioctl(struct v4l2_subdev *sd,
 	unsigned int cmd, void *arg)
+#endif
 {
 	int                       rc     = 0;
 	struct cam_eeprom_ctrl_t *e_ctrl = v4l2_get_subdevdata(sd);

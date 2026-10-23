@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+// This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+// affiliates on 2022/10/15
 /*
  * Macros for manipulating and testing page->flags
  */
@@ -316,6 +318,9 @@ PAGEFLAG(OwnerPriv1, owner_priv_1, PF_ANY)
  */
 TESTPAGEFLAG(Writeback, writeback, PF_NO_TAIL)
 	TESTSCFLAG(Writeback, writeback, PF_NO_TAIL)
+#ifdef CONFIG_GRAPHIC_SWAP
+	__CLEARPAGEFLAG(Writeback, writeback, PF_NO_TAIL)
+#endif
 PAGEFLAG(MappedToDisk, mappedtodisk, PF_NO_TAIL)
 
 /* PG_readahead is only used for reads; PG_reclaim is only for writes */

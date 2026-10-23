@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 
@@ -19,12 +22,11 @@
 #include <linux/spi/spi.h>
 #include <linux/spi/spi-geni-qcom.h>
 #include <linux/pinctrl/consumer.h>
-/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --start--*/
 #include <linux/spi/spidev.h>
 #include <linux/debugfs.h>
 #include <linux/regulator/consumer.h>
 #include <linux/pinctrl/consumer.h>
-/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --end--*/
+#include <soc/qcom/boot_stats.h>
 
 #define SPI_NUM_CHIPSELECT	(4)
 #define SPI_XFER_TIMEOUT_MS	(250)
@@ -99,16 +101,15 @@
 
 #define MAX_TX_SG		(3)
 #define NUM_SPI_XFER		(8)
-/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --start--*/
 #define BLE_LOAD_MAX_UA   150000
-struct regulator *reg = NULL;
+#define INPLAY_HW_VERSION	16
 struct mcu_power_data{
-	struct mutex	state_lock;
+	struct mutex state_lock;
+	struct regulator *reg;
 	int count;
-	int bu_count;
 };
 struct mcu_power_data 	mcudev;
-/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --end--*/
+
 struct gsi_desc_cb {
 	struct spi_master *spi;
 	struct spi_transfer *xfer;
@@ -1423,97 +1424,61 @@ exit_geni_spi_irq:
 	}
 	return IRQ_HANDLED;
 }
-/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --start--*/
+
 int spidev_mcu_power_off(void)
 {
 	int ret=0;
-	printk("[%s]\n",__func__);
 	mutex_lock(&mcudev.state_lock);
 	if(mcudev.count > 0){
-		ret = regulator_disable(reg);
-
+		ret = regulator_disable(mcudev.reg);
 		if (ret) {
 			printk("[%s] unable to trun off ldo!\n",__func__);
 			ret = -EPERM;
 		}
 		mcudev.count--;
-		printk("[%s] count=%d\n",__func__,mcudev.count);
 	}
 	mutex_unlock(&mcudev.state_lock);
-	printk("[%s] ret=%d\n",__func__,ret);
 	return ret;
 }
 
 int spidev_mcu_power_on(void)
 {
 	int ret = 0;
-	printk("[%s]\n",__func__);
 	mutex_lock(&mcudev.state_lock);
-	ret = regulator_enable(reg);
+	ret = regulator_enable(mcudev.reg);
 	if (ret) {
 		printk("[%s] unable to enable the vdd!\n",__func__);
 		ret = -EPERM;
 	}
 	mcudev.count++;
-	printk("[%s] count=%d\n",__func__,mcudev.count);
 	mutex_unlock(&mcudev.state_lock);
-	printk("[%s] ret=%d\n",__func__,ret);
 	return ret;
 }
-int spidev_mcu_show_counter(void)
+int spidev_mcu_show_count(void)
 {
 	return mcudev.count;
 }
 EXPORT_SYMBOL_GPL(spidev_mcu_power_on);
 EXPORT_SYMBOL_GPL(spidev_mcu_power_off);
-EXPORT_SYMBOL_GPL(spidev_mcu_show_counter);
-static int enable_mcu_power_write(void *data, u64 val)
-{
-	 if(val > 0)
-		spidev_mcu_power_on();
-	 return mcudev.count;
-}
-static int enable_mcu_power_read(void *data, u64 *val)
-{
-        *val = mcudev.count;
-        return 0;
-}
-DEFINE_SIMPLE_ATTRIBUTE(enable_mcu_power_ops, enable_mcu_power_read, enable_mcu_power_write, "0x%02llx\n");
-static void spi_powerfs_init(struct platform_device *pdev)
-{
-        struct dentry *spi_root;
-        struct dentry *file;
-
-	spi_root= debugfs_create_dir("mcu52840", NULL);
-        file = debugfs_create_file("mcu_power",
-                                S_IFREG | S_IWUSR | S_IRUGO | S_IWUGO,
-                                spi_root, pdev, &enable_mcu_power_ops);
-        if (IS_ERR_OR_NULL(file))
-                pr_err("Couldn't spi power file rc=%ld\n",(long)file);
-
-}
-
+EXPORT_SYMBOL_GPL(spidev_mcu_show_count);
 static void spi_power_init(struct platform_device *pdev)
 {
 	char   *default_name = "894000.spi";
-	int ret = 0;
+	int 	ret = 0;
 	if(strcmp(default_name,pdev->name) == 0){
 		mutex_init(&mcudev.state_lock);
-		spi_powerfs_init(pdev);
 		mcudev.count = 0;
-		mcudev.bu_count= 0;
-		reg = devm_regulator_get(&pdev->dev, "vdd");
-		if (IS_ERR(reg)) {
+		mcudev.reg = devm_regulator_get(&pdev->dev, "vdd");
+		if (IS_ERR(mcudev.reg)) {
 			dev_err(&pdev->dev,"unable to get vdd supply\n");
 		}
-		ret = regulator_set_load(reg, BLE_LOAD_MAX_UA);
+		ret = regulator_set_load(mcudev.reg, BLE_LOAD_MAX_UA);
 		if (ret) {
 			dev_err(&pdev->dev,"vdd regulator set_load failed ret=%d", ret);
-			regulator_put(reg);
+			regulator_put(mcudev.reg);
 		}
 	}
 }
-/*Add by PICO_Driver clark.tian for task42623: Ble-Mcu-52840 spi debug --end--*/
 
 static int spi_geni_probe(struct platform_device *pdev)
 {
@@ -1525,6 +1490,7 @@ static int spi_geni_probe(struct platform_device *pdev)
 	struct platform_device *wrapper_pdev;
 	struct device_node *wrapper_ph_node;
 	bool rt_pri;
+	uint32_t hw_version = get_hw_version();
 
 	spi = spi_alloc_master(&pdev->dev, sizeof(struct spi_geni_master));
 	if (!spi) {
@@ -1695,10 +1661,10 @@ static int spi_geni_probe(struct platform_device *pdev)
 					SPI_AUTO_SUSPEND_DELAY);
 		pm_runtime_use_autosuspend(&pdev->dev);
 	}
-	/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --start--*/
-	spi_power_init(pdev);
-	//ret = pinctrl_select_state(rsc->geni_pinctrl, rsc->geni_gpio_sleep);
-	/*Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --end--*/
+	if(hw_version < INPLAY_HW_VERSION){
+		spi_power_init(pdev);
+		ret = pinctrl_select_state(rsc->geni_pinctrl, rsc->geni_gpio_sleep);
+	}
 	pm_runtime_enable(&pdev->dev);
 	ret = spi_register_master(spi);
 	if (ret) {
@@ -1717,11 +1683,15 @@ static int spi_geni_remove(struct platform_device *pdev)
 {
 	struct spi_master *master = platform_get_drvdata(pdev);
 	struct spi_geni_master *geni_mas = spi_master_get_devdata(master);
+	uint32_t hw_version = get_hw_version();
 
 	spi_unregister_master(master);
 	se_geni_resources_off(&geni_mas->spi_rsc);
 	pm_runtime_put_noidle(&pdev->dev);
 	pm_runtime_disable(&pdev->dev);
+	if(hw_version < INPLAY_HW_VERSION){
+	    regulator_put(mcudev.reg);
+	}
 	return 0;
 }
 
@@ -1743,10 +1713,8 @@ static int spi_geni_runtime_suspend(struct device *dev)
 	}
 
 exit_rt_suspend:
-	/*Modify by PICO_Driver clark.tian for task60764: Ble-Mcu-52840 spi debug --start--*/
 	ret = fake_se_geni_resources_off(&geni_mas->spi_rsc);
 	//ret = se_geni_resources_off(&geni_mas->spi_rsc);
-	/*Modify by PICO_Driver clark.tian for task60764: Ble-Mcu-52840 spi debug --start--*/
 	return ret;
 }
 
@@ -1806,9 +1774,8 @@ static int spi_geni_suspend(struct device *dev)
 			ret = -EBUSY;
 		}
 	}
-	/*Add by PICO_Driver clark.tian for task60764: Ble-Mcu-52840 spi debug --start--*/
+
 	pinctrl_select_state(pvr_rsc->geni_pinctrl, pvr_rsc->geni_gpio_sleep);
-	/*Add by PICO_Driver clark.tian for task60764: Ble-Mcu-52840 spi debug --end--*/
 	return ret;
 }
 #else

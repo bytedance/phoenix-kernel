@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+// This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+// affiliates on 2022/10/15
 /*
  * Scheduler internal types and methods:
  */
@@ -105,6 +107,9 @@ extern unsigned int sched_ravg_window;
 struct walt_sched_stats {
 	int nr_big_tasks;
 	u64 cumulative_runnable_avg_scaled;
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	u64 cumulative_runnable_avg_scaled_cpusetpromotion;
+#endif
 	u64 pred_demands_sum_scaled;
 	unsigned int nr_rtg_high_prio_tasks;
 };
@@ -219,6 +224,10 @@ static inline void cpu_load_update_active(struct rq *this_rq) { }
  * Single value that denotes runtime == period, ie unlimited time.
  */
 #define RUNTIME_INF		((u64)~0ULL)
+
+#ifdef CONFIG_CPUSET_PROMOTION
+#define SOFT_MIGRATE_DELTA  (1L << NICE_0_LOAD_SHIFT)
+#endif
 
 static inline int idle_policy(int policy)
 {
@@ -548,9 +557,15 @@ struct cfs_bandwidth { };
 /* CFS-related fields in a runqueue */
 struct cfs_rq {
 	struct load_weight	load;
+#ifdef CONFIG_CPUSET_PROMOTION
+	struct load_weight	soft_migrate_load;
+#endif
 	unsigned long		runnable_weight;
 	unsigned int		nr_running;
 	unsigned int		h_nr_running;
+#ifdef CONFIG_CPUSET_PROMOTION
+	unsigned int		soft_migrate_nr_running;
+#endif
 
 	u64			exec_clock;
 	u64			min_vruntime;
@@ -1002,6 +1017,9 @@ struct rq {
 	u64			nt_curr_runnable_sum;
 	u64			nt_prev_runnable_sum;
 	u64			cum_window_demand_scaled;
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	u64			cum_window_demand_scaled_cpusetpromotion;
+#endif
 	struct group_cpu_time	grp_time;
 	struct load_subtractions load_subs[NUM_TRACKED_WINDOWS];
 	DECLARE_BITMAP_ARRAY(top_tasks_bitmap,
@@ -1063,6 +1081,10 @@ struct rq {
 	/* Must be inspected within a rcu lock section */
 	struct cpuidle_state	*idle_state;
 	int			idle_state_idx;
+#endif
+
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	unsigned int		promotion_task_count;
 #endif
 };
 
@@ -2148,6 +2170,29 @@ static inline unsigned long cpu_util(int cpu)
 	return min_t(unsigned long, util, capacity_orig_of(cpu));
 }
 
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+static inline unsigned long cpu_util_nopromotion(int cpu)
+{
+	struct cfs_rq *cfs_rq;
+	unsigned int util;
+
+#ifdef CONFIG_SCHED_WALT
+	u64 walt_cpu_util = max_t(unsigned long, cpu_rq(cpu)->walt_stats.cumulative_runnable_avg_scaled - 
+		cpu_rq(cpu)->walt_stats.cumulative_runnable_avg_scaled_cpusetpromotion, 0);
+
+	return min_t(unsigned long, walt_cpu_util, capacity_orig_of(cpu));
+#endif
+
+	cfs_rq = &cpu_rq(cpu)->cfs;
+	util = max_t(unsigned long, READ_ONCE(cfs_rq->avg.util_avg) - READ_ONCE(cfs_rq->avg.util_avg_cpusetpromotion), 0);
+	
+	if (sched_feat(UTIL_EST))
+		util = max_t(unsigned int, util, max_t(unsigned int, READ_ONCE(cfs_rq->avg.util_est.enqueued) - READ_ONCE(cfs_rq->avg.util_est.enqueued_cpusetpromotion), 0));
+
+	return min_t(unsigned long, util, capacity_orig_of(cpu));
+}
+#endif
+
 static inline unsigned long cpu_util_cum(int cpu, int delta)
 {
 	u64 util = cpu_rq(cpu)->cfs.avg.util_avg;
@@ -2162,6 +2207,25 @@ static inline unsigned long cpu_util_cum(int cpu, int delta)
 
 	return (delta >= capacity) ? capacity : delta;
 }
+
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+static inline unsigned long cpu_util_cum_nopromotion(int cpu, int delta)
+{
+	u64 util = max_t(unsigned long, cpu_rq(cpu)->cfs.avg.util_avg - 
+			cpu_rq(cpu)->cfs.avg.util_avg_cpusetpromotion, 0);
+	unsigned long capacity = capacity_orig_of(cpu);
+
+#ifdef CONFIG_SCHED_WALT
+	util = max_t(unsigned long, cpu_rq(cpu)->cum_window_demand_scaled -
+		  cpu_rq(cpu)->cum_window_demand_scaled_cpusetpromotion, 0);
+#endif
+	delta += util;
+	if (delta < 0)
+		return 0;
+
+	return (delta >= capacity) ? capacity : delta;
+}
+#endif
 
 #ifdef CONFIG_SCHED_TUNE
 extern unsigned long boosted_cpu_util(int cpu, unsigned long other_util,
@@ -2911,6 +2975,15 @@ static inline void walt_fixup_cum_window_demand(struct rq *rq, s64 scaled_delta)
 		rq->cum_window_demand_scaled = 0;
 }
 
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+static inline void walt_fixup_cum_window_demand_cpusetpromotion(struct rq *rq, s64 scaled_delta)
+{
+	rq->cum_window_demand_scaled_cpusetpromotion += scaled_delta;
+	if (unlikely((s64)rq->cum_window_demand_scaled_cpusetpromotion < 0))
+		rq->cum_window_demand_scaled_cpusetpromotion = 0;
+}
+#endif
+
 extern unsigned long thermal_cap(int cpu);
 
 extern void clear_walt_request(int cpu);
@@ -3068,6 +3141,10 @@ static inline int alloc_related_thread_groups(void) { return 0; }
 
 static inline void walt_fixup_cum_window_demand(struct rq *rq,
 						s64 scaled_delta) { }
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+static inline void walt_fixup_cum_window_demand_cpusetpromotion(struct rq *rq,
+						s64 scaled_delta) { }
+#endif
 
 #ifdef CONFIG_SMP
 static inline unsigned long thermal_cap(int cpu)

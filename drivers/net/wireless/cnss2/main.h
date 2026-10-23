@@ -1,5 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* Copyright (c) 2016-2020, The Linux Foundation. All rights reserved. */
+/* Copyright (c) 2016-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
+ */
 
 #ifndef _CNSS_MAIN_H
 #define _CNSS_MAIN_H
@@ -10,6 +14,7 @@
 #include <linux/msm-bus.h>
 #include <linux/pm_qos.h>
 #include <net/cnss2.h>
+#include <net/wlan_tracepoint.h>
 #include <soc/qcom/memory_dump.h>
 #ifdef CONFIG_MSM_SUBSYSTEM_RESTART
 #include <soc/qcom/ramdump.h>

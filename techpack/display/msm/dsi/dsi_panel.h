@@ -1,12 +1,16 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2016-2019, 2021, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef _DSI_PANEL_H_
 #define _DSI_PANEL_H_
 
 #include <linux/of_device.h>
+#include <linux/iio/consumer.h>
 #include <linux/types.h>
 #include <linux/bitops.h>
 #include <linux/errno.h>
@@ -131,6 +135,24 @@ struct dsi_backlight_config {
 	/* WLED params */
 	struct led_trigger *wled;
 	struct backlight_device *raw_bd;
+
+	/* BLU params */
+	u32 backlight_duration;
+	u32 backlight_scanline_offset[2];
+
+        /* Temp-dependent timing */
+	u32 enable_temp_config;
+        bool temp_dependent_timing;
+        struct iio_channel *bl_temp_iio;
+        struct delayed_work bl_temp_dwork;
+        u32 *response_time;
+        int num_response_temp_entries;
+        u32 settling_time_target_us;
+        u32 starting_up_board_temp;
+        u32 panel_temp;
+        u32 temp_check_times;
+        ktime_t bl_start;
+
 };
 
 struct dsi_reset_seq {
@@ -190,6 +212,7 @@ struct dsi_panel {
     u8 vcompara_sharp_mipi1_72hz[6];
     u8 vcompara_sharp_mipi1_90hz[6];
     u8 vcompara_flag;
+    u8 display_boot_mode;
 
 	struct drm_panel drm_panel;
 	struct mipi_dsi_host *host;
@@ -318,16 +341,13 @@ int dsi_panel_enable(struct dsi_panel *panel);
 
 int dsi_panel_post_enable(struct dsi_panel *panel);
 
-int dsi_panel_post_enable_72_nt57900(struct dsi_panel *panel);
-int dsi_panel_post_enable_90_nt57900(struct dsi_panel *panel);
-int dsi_panel_post_enable_120_nt57900(struct dsi_panel *panel);
-/* Added by Gavin.zhao for task_2155 72/90 switch --begin */
-//int dsi_panel_post_enable_72(struct dsi_panel *panel);
+int dsi_panel_info_trace_point_update(struct dsi_panel *panel);
 
-//int dsi_panel_post_enable_90(struct dsi_panel *panel);
-//int dsi_panel_post_enable_120(struct dsi_panel *panel);
-/* Added by Gavin.zhao for task_2155 72/90 switch --end */
-//int dsi_panel_neo_update_backlight(struct dsi_panel *panel, u32 bl_lvl_1, u32 bl_lvl_2, u32 fps);
+int dsi_panel_post_enable_72_nt57900(struct dsi_panel *panel);
+
+int dsi_panel_post_enable_90_nt57900(struct dsi_panel *panel);
+
+int dsi_panel_post_enable_120_nt57900(struct dsi_panel *panel);
 
 int dsi_panel_pre_disable(struct dsi_panel *panel);
 
@@ -361,6 +381,8 @@ int dsi_panel_post_switch(struct dsi_panel *panel);
 void dsi_dsc_pclk_param_calc(struct msm_display_dsc_info *dsc, int intf_width);
 
 void dsi_panel_bl_handoff(struct dsi_panel *panel);
+
+void dsi_panel_temp_dependent_bl_task(struct work_struct *work);
 
 struct dsi_panel *dsi_panel_ext_bridge_get(struct device *parent,
 				struct device_node *of_node,

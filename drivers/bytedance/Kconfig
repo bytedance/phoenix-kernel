@@ -4,3 +4,24 @@ config HW_INFO
 	---help---
 		This define for vendor hw info
 		default Y.
+
+config CONTROLLER_STATION
+        tristate "sync driver for ap and slpi controllers"
+        help
+          This selects a driver for the slpi.
+
+source "drivers/bytedance/tracepoint/Kconfig"
+
+config BSP_KMEMIND
+	tristate "bsp-kernel memory performance indicators"
+	default y
+	---help---
+		This define for bsp-kernel memory
+		default Y.
+
+config BSP_KIOIND
+	tristate "bsp-kernel io performance indicators"
+	default y
+	---help---
+		This define for bsp-kernel io
+		default Y.

@@ -14,6 +14,9 @@
  *
  * You should have received a copy of the GNU General Public License along with
  * this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #define pr_fmt(fmt)	"[drm:%s:%d] " fmt, __func__, __LINE__
@@ -53,6 +56,7 @@
 #include <soc/qcom/scm.h>
 #include "soc/qcom/secure_buffer.h"
 #include "soc/qcom/qtee_shmbridge.h"
+#include "display_tracepoint.h"
 
 #define CREATE_TRACE_POINTS
 #include "sde_trace.h"
@@ -235,6 +239,8 @@ static void sde_kms_wait_for_frame_transfer_complete(struct msm_kms *kms,
 			SDE_ERROR(
 			"[crtc: %d][enc: %d] wait for commit done returned %d\n",
 			crtc->base.id, encoder->base.id, ret);
+			lcd_error_point.flags = 1;
+			lcd_error_point.commit_done_err++;
 			break;
 		}
 	}

@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include "cam_cci_dev.h"
 #include "cam_req_mgr_dev.h"
 #include "cam_cci_soc.h"
 #include "cam_cci_core.h"
+#ifdef __CAMERA_EDITOR__
+/*added by liubo@pico 20221128, add pico bridge*/
+#include "cam_subdevice_hub.h"
+#endif
 
 #define CCI_MAX_DELAY 1000000
 
@@ -529,6 +536,10 @@ static int cam_cci_assign_fops(void)
 			return -EINVAL;
 		}
 		sd->devnode->fops = &cci_v4l2_subdev_fops;
+#ifdef __CAMERA_EDITOR__
+		/*added by liubo@pico 20221128, add pico bridge, handle ops update*/
+		cam_device_hub_handle_v4l2_subdevice_ops_changed(sd, &cci_v4l2_subdev_fops);
+#endif
 	}
 
 	return 0;

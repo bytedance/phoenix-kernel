@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
+// This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+// affiliates on 2022/10/15
 /*
  * Implement CPU time clocks for the POSIX clock interface.
  */
@@ -15,6 +17,7 @@
 #include <linux/workqueue.h>
 #include <linux/compat.h>
 #include <linux/sched/deadline.h>
+#include <linux/ktop.h>
 
 #include "posix-timers.h"
 
@@ -803,6 +806,18 @@ static inline void check_dl_overrun(struct task_struct *tsk)
 	}
 }
 
+#define SELF_DEFINE_TOMBSTONES_SIGNAL  35
+#define SI_TOMBSTONES_RT_WATCHDOG   0x81
+
+static int send_tombstones_sign(struct task_struct *p)
+{
+	struct siginfo info;
+	clear_siginfo(&info);
+	info.si_signo = SELF_DEFINE_TOMBSTONES_SIGNAL;
+	info.si_code = SI_TOMBSTONES_RT_WATCHDOG;
+	return __group_send_sig_info(SELF_DEFINE_TOMBSTONES_SIGNAL, &info, p);
+}
+
 /*
  * Check for any per-thread CPU timers that have fired and move them off
  * the tsk->cpu_timers[N] list onto the firing list.  Here we update the
@@ -848,27 +863,34 @@ static void check_thread_timers(struct task_struct *tsk,
 			 * At the hard limit, we just die.
 			 * No need to calculate anything else now.
 			 */
-			if (print_fatal_signals) {
-				pr_info("CPU Watchdog Timeout (hard): %s[%d]\n",
-					tsk->comm, task_pid_nr(tsk));
-			}
-			__group_send_sig_info(SIGKILL, SEND_SIG_PRIV, tsk);
+			pr_info("CPU Watchdog Timeout (hard): %s[%d], tgid=%d timeout=%lu tickets prio=%d\n",
+					tsk->comm, task_pid_nr(tsk), task_tgid_nr(tsk), tsk->rt.timeout, tsk->prio);
+
+			tsk->signal->rlim[RLIMIT_RTTIME].rlim_max = (hard << 1);
+			send_tombstones_sign(tsk);
+			ktop_show_by_workqueue();
 			return;
 		}
 		if (tsk->rt.timeout > DIV_ROUND_UP(soft, USEC_PER_SEC/HZ)) {
 			/*
-			 * At the soft limit, send a SIGXCPU every second.
+			 * increse 100ms everytime after hit soft limit.
 			 */
 			if (soft < hard) {
-				soft += USEC_PER_SEC;
+				soft += USEC_PER_SEC/10;
 				tsk->signal->rlim[RLIMIT_RTTIME].rlim_cur =
 					soft;
 			}
-			if (print_fatal_signals) {
-				pr_info("RT Watchdog Timeout (soft): %s[%d]\n",
-					tsk->comm, task_pid_nr(tsk));
+			pr_info("RT Watchdog Timeout (soft): %s[%d], tgid=%d timeout=%lu tickets prio=%d\n",
+					tsk->comm, task_pid_nr(tsk), task_tgid_nr(tsk), tsk->rt.timeout, tsk->prio);
+
+			/*
+			 * if we change softimer or HZ value, we may need to adjust the divisor: 5HZ.
+			 * here we print ktop info every 5 secondes if it trigged the soft watchdog
+			if (((tsk->rt.timeout - 1) % (5 * HZ)) == 0) {
+				pr_info("RT Watchdog Timeout (ktop):\n");
+				ktop_show_by_workqueue();
 			}
-			__group_send_sig_info(SIGXCPU, SEND_SIG_PRIV, tsk);
+			*/
 		}
 	}
 	if (task_cputime_zero(tsk_expires))

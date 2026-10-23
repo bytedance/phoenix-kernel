@@ -46,6 +46,9 @@
  *
  *  Paul Mundt <paul.mundt@nokia.com>:
  *  Overall revision about smaps.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/uaccess.h>
@@ -100,7 +103,9 @@
 #include "fd.h"
 
 #include "../../lib/kstrtox.h"
-
+#ifdef CONFIG_CPUSET_PROMOTION_TEST
+#include "../../kernel/sched/sched.h"
+#endif
 /* NOTE:
  *	Implementing inode permission operations in /proc is almost
  *	certainly an error.  Permission checks need to happen during
@@ -484,6 +489,63 @@ static int proc_pid_schedstat(struct seq_file *m, struct pid_namespace *ns,
 
 	return 0;
 }
+#endif
+
+
+#ifdef CONFIG_PROC_SCHED_METRICS
+static int proc_task_exectime_show(struct seq_file *m, struct pid_namespace *ns,
+			      struct pid *pid, struct task_struct *task)
+{
+	if (static_branch_likely(&sched_metrics_enable))
+		seq_printf(m, "%llu %llu %llu %llu %llu %llu %llu %llu %llu %llu\n",
+			task->se.statistics.exec_time_histogram[0],
+			task->se.statistics.exec_time_histogram[1],
+			task->se.statistics.exec_time_histogram[2],
+			task->se.statistics.exec_time_histogram[3],
+			task->se.statistics.exec_time_histogram[4],
+			task->se.statistics.exec_time_histogram[5],
+			task->se.statistics.exec_time_histogram[6],
+			task->se.statistics.exec_time_histogram[7],
+			task->se.statistics.exec_time_histogram[8],
+			task->se.statistics.exec_time_histogram[9]);
+	else
+		seq_printf(m, "%llu %llu %llu %llu %llu %llu %llu %llu %llu %llu\n",
+			0, 0, 0, 0, 0,0, 0, 0, 0, 0);
+	return 0;
+
+}
+
+static int proc_taskgroup_exectime_show(struct seq_file *m, struct pid_namespace *ns,
+			      struct pid *pid, struct task_struct *task)
+{
+	u64 total_exec_time_histogram[RECORD_NUM] = {0};
+	struct task_struct *thread;
+	int i;
+
+	if (static_branch_likely(&sched_metrics_enable)) {
+		for_each_thread(task, thread) {
+			for (i = 0; i < RECORD_NUM; i++)
+				total_exec_time_histogram[i] += thread->se.statistics.exec_time_histogram[i];
+		}
+
+		seq_printf(m, "%llu %llu %llu %llu %llu %llu %llu %llu %llu %llu\n",
+			total_exec_time_histogram[0],
+			total_exec_time_histogram[1],
+			total_exec_time_histogram[2],
+			total_exec_time_histogram[3],
+			total_exec_time_histogram[4],
+			total_exec_time_histogram[5],
+			total_exec_time_histogram[6],
+			total_exec_time_histogram[7],
+			total_exec_time_histogram[8],
+			total_exec_time_histogram[9]);
+	} else
+		seq_printf(m, "%llu %llu %llu %llu %llu %llu %llu %llu %llu %llu\n",
+			0, 0, 0, 0, 0,0, 0, 0, 0, 0);
+	return 0;
+
+}
+
 #endif
 
 #ifdef CONFIG_LATENCYTOP
@@ -3350,6 +3412,64 @@ static int proc_pid_patch_state(struct seq_file *m, struct pid_namespace *ns,
 }
 #endif /* CONFIG_LIVEPATCH */
 
+#ifdef CONFIG_CPUSET_PROMOTION_TEST
+static ssize_t cpuset_promotion_read(struct file *file, char __user *buf,
+					size_t count, loff_t *ppos)
+{
+	struct task_struct *task = get_proc_task(file_inode(file));
+	char buffer[PROC_NUMBUF];
+	int8_t cpuset_promotion = 0;
+	size_t len;
+
+	if (!task)
+		return -ESRCH;
+	cpuset_promotion = task->cpuset_promotion;
+	put_task_struct(task);
+	len = snprintf(buffer, sizeof(buffer), "%d\n", cpuset_promotion);
+	return simple_read_from_buffer(buf, count, ppos, buffer, len);
+}
+
+static ssize_t cpuset_promotion_write(struct file *file, const char __user *buf,
+					size_t count, loff_t *ppos)
+{
+	char buffer[PROC_NUMBUF];
+	int8_t cpuset_promotion;
+	int err;
+	struct task_struct *task;
+	struct rq_flags rf;
+	struct rq *rq;
+
+	memset(buffer, 0, sizeof(buffer));
+	if (count > sizeof(buffer) - 1)
+		count = sizeof(buffer) - 1;
+	if (copy_from_user(buffer, buf, count)) {
+		err = -EFAULT;
+		goto out;
+	}
+
+	err = kstrtos8(strstrip(buffer), 0, &cpuset_promotion);
+	if (err)
+		goto out;
+
+	task = get_proc_task(file_inode(file));
+	if (!task)
+		return -ESRCH;
+
+	rq = task_rq_lock(current, &rf);
+	update_rq_clock(rq);
+	task->cpuset_promotion = (task->cpuset_promotion & 0xf) | (cpuset_promotion & 0xf0);
+	task_rq_unlock(rq, current, &rf);
+	put_task_struct(task);
+out:
+	return err < 0 ? err : count;
+}
+
+static const struct file_operations cpuset_promotion_test_operations = {
+	.read		= cpuset_promotion_read,
+	.write		= cpuset_promotion_write,
+	.llseek		= generic_file_llseek,
+};
+#endif
 /*
  * Thread groups
  */
@@ -3425,6 +3545,9 @@ static const struct pid_entry tgid_base_stuff[] = {
 #ifdef CONFIG_SCHED_INFO
 	ONE("schedstat",  S_IRUGO, proc_pid_schedstat),
 #endif
+#ifdef CONFIG_PROC_SCHED_METRICS
+	ONE("exectime_histogram", S_IRUGO, proc_taskgroup_exectime_show),
+#endif
 #ifdef CONFIG_LATENCYTOP
 	REG("latency",  S_IRUGO, proc_lstats_operations),
 #endif
@@ -3470,6 +3593,9 @@ static const struct pid_entry tgid_base_stuff[] = {
 #endif
 #ifdef CONFIG_CPU_FREQ_TIMES
 	ONE("time_in_state", 0444, proc_time_in_state_show),
+#endif
+#ifdef CONFIG_CPUSET_PROMOTION_TEST
+	REG("cpuset_promotion",    S_IRUGO|S_IWUSR, cpuset_promotion_test_operations),
 #endif
 };
 
@@ -3817,6 +3943,9 @@ static const struct pid_entry tid_base_stuff[] = {
 #ifdef CONFIG_SCHED_INFO
 	ONE("schedstat", S_IRUGO, proc_pid_schedstat),
 #endif
+#ifdef CONFIG_PROC_SCHED_METRICS
+	ONE("exectime_histogram", S_IRUGO, proc_task_exectime_show),
+#endif
 #ifdef CONFIG_LATENCYTOP
 	REG("latency",  S_IRUGO, proc_lstats_operations),
 #endif
@@ -3855,6 +3984,9 @@ static const struct pid_entry tid_base_stuff[] = {
 #endif
 #ifdef CONFIG_CPU_FREQ_TIMES
 	ONE("time_in_state", 0444, proc_time_in_state_show),
+#endif
+#ifdef CONFIG_CPUSET_PROMOTION_TEST
+	REG("cpuset_promotion",    S_IRUGO|S_IWUSR, cpuset_promotion_test_operations),
 #endif
 };
 

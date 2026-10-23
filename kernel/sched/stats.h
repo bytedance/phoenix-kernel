@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+// This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+// affiliates on 2022/10/15
 #include <linux/ktop.h>
+#include <linux/sched_metrics.h>
 
 #ifdef CONFIG_SCHEDSTATS
 
@@ -164,8 +167,15 @@ static inline void sched_info_dequeued(struct rq *rq, struct task_struct *t)
 	sched_info_reset_dequeued(t);
 	t->sched_info.run_delay += delta;
 
+#ifdef CONFIG_PROC_SCHED_METRICS
+	t->sched_info.migrate_queued_time += delta;
+#endif
 	rq_sched_info_dequeued(rq, delta);
 }
+
+#ifdef CONFIG_PROC_SCHED_METRICS
+DECLARE_PER_CPU(struct sched_metrics_t, sched_metrics_data);
+#endif
 
 /*
  * Called when a task finally hits the CPU.  We can now calculate how
@@ -178,6 +188,26 @@ static void sched_info_arrive(struct rq *rq, struct task_struct *t)
 
 	if (t->sched_info.last_queued)
 		delta = now - t->sched_info.last_queued;
+#ifdef CONFIG_PROC_SCHED_METRICS
+	if (static_branch_likely(&sched_metrics_enable)) {
+		unsigned long long total_delta = delta;
+
+		if (t->sched_info.migrate_queued_time) {
+			total_delta += t->sched_info.migrate_queued_time;
+			t->sched_info.migrate_queued_time = 0;
+		}
+
+		if (task_has_rt_policy(t)) {
+			if (total_delta > 0) {
+				rundelay_histogram_data_store(this_cpu_ptr(&sched_metrics_data)->array, total_delta);
+				this_cpu_ptr(&sched_metrics_data)->rt_run_delay_sum += total_delta;
+			}
+
+			runqueue_length_histogram_data_store(this_cpu_ptr(&sched_metrics_data)->array, rq->rt.rt_nr_running);
+		}
+	}
+#endif
+
 	sched_info_reset_dequeued(t);
 	t->sched_info.run_delay += delta;
 	t->sched_info.last_arrival = now;
@@ -219,6 +249,15 @@ static inline void sched_info_queued(struct rq *rq, struct task_struct *t)
 static inline void sched_info_depart(struct rq *rq, struct task_struct *t)
 {
 	unsigned long long delta = rq_clock(rq) - t->sched_info.last_arrival;
+
+#ifdef CONFIG_PROC_SCHED_METRICS
+	if (static_branch_likely(&sched_metrics_enable)) {
+		if (task_has_rt_policy(t)) {
+			runtime_histogram_data_store(this_cpu_ptr(&sched_metrics_data)->array, delta, t);
+			this_cpu_ptr(&sched_metrics_data)->rt_runtime_sum += delta;
+		}
+	}
+#endif
 
 	rq_sched_info_depart(rq, delta);
 

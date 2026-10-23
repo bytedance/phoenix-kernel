@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/module.h>
@@ -825,6 +828,164 @@ static int cam_csiphy_update_lane(
 
 	return 0;
 }
+
+#ifdef __CAMERA_EDITOR__
+/*liubo@pico camera, 20230109 changed for release resource when process crashed*/
+int32_t rollback_cam_csiphy_core_cfg(void *phy_dev,
+			void *arg)
+{
+	struct csiphy_device *csiphy_dev =
+		(struct csiphy_device *)phy_dev;
+	struct cam_control   *cmd = (struct cam_control *)arg;
+	int32_t              rc = 0;
+
+	if (!csiphy_dev || !cmd) {
+		CAM_ERR(CAM_CSIPHY, "Invalid input args");
+		return -EINVAL;
+	}
+
+	if (cmd->handle_type != CAM_HANDLE_USER_POINTER) {
+		CAM_ERR(CAM_CSIPHY, "Invalid handle type: %d",
+			cmd->handle_type);
+		return -EINVAL;
+	}
+
+	CAM_DBG(CAM_CSIPHY, "Opcode received: %d", cmd->op_code);
+	mutex_lock(&csiphy_dev->mutex);
+	switch (cmd->op_code) {
+	case CAM_STOP_DEV: {
+		int32_t offset, rc = 0;
+		struct cam_start_stop_dev_cmd config;
+
+		memcpy(&config, (void *)cmd->handle,
+					sizeof(config));
+
+		if (csiphy_dev->csiphy_state != CAM_CSIPHY_START) {
+			CAM_ERR(CAM_CSIPHY, "Not in right state to stop : %d",
+				csiphy_dev->csiphy_state);
+			goto release_mutex;
+		}
+
+		offset = cam_csiphy_get_instance_offset(csiphy_dev,
+			config.dev_handle);
+		if (offset < 0 ||
+			offset >= csiphy_dev->session_max_device_support) {
+			CAM_ERR(CAM_CSIPHY, "Index is invalid: %d", offset);
+			goto release_mutex;
+		}
+
+		CAM_INFO(CAM_CSIPHY,
+			"STOP_DEV: CSIPHY_IDX: %d, Device_slot: %d, Datarate: %llu, Settletime: %llu",
+			csiphy_dev->soc_info.index, offset,
+			csiphy_dev->csiphy_info[offset].data_rate,
+			csiphy_dev->csiphy_info[offset].settle_time);
+
+		if (--csiphy_dev->start_dev_count) {
+			CAM_DBG(CAM_CSIPHY, "Stop Dev ref Cnt: %d",
+				csiphy_dev->start_dev_count);
+			if (csiphy_dev->csiphy_info[offset].secure_mode)
+				cam_csiphy_notify_secure_mode(
+					csiphy_dev,
+					CAM_SECURE_MODE_NON_SECURE, offset);
+
+			csiphy_dev->csiphy_info[offset].secure_mode =
+				CAM_SECURE_MODE_NON_SECURE;
+			csiphy_dev->csiphy_info[offset].csiphy_cpas_cp_reg_mask
+				= 0;
+
+			cam_csiphy_update_lane(csiphy_dev, offset, false);
+			goto release_mutex;
+		}
+
+		if (csiphy_dev->csiphy_info[offset].secure_mode)
+			cam_csiphy_notify_secure_mode(
+				csiphy_dev,
+				CAM_SECURE_MODE_NON_SECURE, offset);
+
+		csiphy_dev->csiphy_info[offset].secure_mode =
+			CAM_SECURE_MODE_NON_SECURE;
+
+		csiphy_dev->csiphy_info[offset].csiphy_cpas_cp_reg_mask = 0x0;
+
+		rc = cam_csiphy_disable_hw(csiphy_dev);
+		if (rc < 0)
+			CAM_ERR(CAM_CSIPHY, "Failed in csiphy release");
+
+		rc = cam_cpas_stop(csiphy_dev->cpas_handle);
+		if (rc < 0)
+			CAM_ERR(CAM_CSIPHY, "de-voting CPAS: %d", rc);
+
+		CAM_DBG(CAM_CSIPHY, "All PHY devices stopped");
+		csiphy_dev->csiphy_state = CAM_CSIPHY_ACQUIRE;
+	}
+		break;
+	case CAM_RELEASE_DEV: {
+		int32_t offset;
+		struct cam_release_dev_cmd release;
+
+		if (!csiphy_dev->acquire_count) {
+			CAM_ERR(CAM_CSIPHY, "No valid devices to release");
+			rc = -EINVAL;
+			goto release_mutex;
+		}
+
+		memcpy(&release,
+			(void *)cmd->handle,
+			sizeof(release));
+
+		offset = cam_csiphy_get_instance_offset(csiphy_dev,
+			release.dev_handle);
+		if (offset < 0 ||
+			offset >= csiphy_dev->session_max_device_support) {
+			CAM_ERR(CAM_CSIPHY, "index is invalid: %d", offset);
+			goto release_mutex;
+		}
+
+		if (csiphy_dev->csiphy_info[offset].secure_mode)
+			cam_csiphy_notify_secure_mode(
+				csiphy_dev,
+				CAM_SECURE_MODE_NON_SECURE, offset);
+
+		csiphy_dev->csiphy_info[offset].secure_mode =
+			CAM_SECURE_MODE_NON_SECURE;
+
+		csiphy_dev->csiphy_cpas_cp_reg_mask[offset] = 0x0;
+
+		rc = cam_destroy_device_hdl(release.dev_handle);
+		if (rc < 0)
+			CAM_ERR(CAM_CSIPHY, "destroying the device hdl");
+		csiphy_dev->csiphy_info[offset].hdl_data.device_hdl = -1;
+		csiphy_dev->csiphy_info[offset].hdl_data.session_hdl = -1;
+
+		csiphy_dev->config_count--;
+		if (csiphy_dev->acquire_count) {
+			csiphy_dev->acquire_count--;
+			CAM_DBG(CAM_CSIPHY, "Acquire_cnt: %d",
+				csiphy_dev->acquire_count);
+		}
+
+		if (csiphy_dev->start_dev_count == 0) {
+			CAM_DBG(CAM_CSIPHY, "All PHY devices released");
+			csiphy_dev->csiphy_state = CAM_CSIPHY_INIT;
+		}
+		if (csiphy_dev->config_count == 0) {
+			CAM_DBG(CAM_CSIPHY, "reset csiphy_info");
+			csiphy_dev->csiphy_info[offset].lane_cnt = 0;
+			csiphy_dev->csiphy_info[offset].lane_assign = 0;
+			csiphy_dev->csiphy_info[offset].csiphy_3phase = -1;
+			csiphy_dev->combo_mode = 0;
+		}
+		break;
+	}
+	default:
+		break;
+	}
+release_mutex:
+	mutex_unlock(&csiphy_dev->mutex);
+
+	return rc;
+}
+#endif
 
 int32_t cam_csiphy_core_cfg(void *phy_dev,
 			void *arg)

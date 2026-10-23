@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2010-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #ifndef __KGSL_PWRCTRL_H
 #define __KGSL_PWRCTRL_H
@@ -79,10 +82,13 @@ enum kgsl_pwrctrl_timer_type {
 struct platform_device;
 
 struct kgsl_clk_stats {
-	unsigned int busy;
-	unsigned int total;
-	unsigned int busy_old;
-	unsigned int total_old;
+	unsigned long busy;
+	unsigned long total;
+	unsigned long busy_old;
+	unsigned long total_old;
+	unsigned long busy_percent;
+	unsigned long load_percent;
+	unsigned long cur_freq;
 };
 
 struct kgsl_pwr_constraint {
@@ -281,7 +287,7 @@ kgsl_pwrctrl_active_freq(struct kgsl_pwrctrl *pwr)
 int __must_check kgsl_active_count_get(struct kgsl_device *device);
 void kgsl_active_count_put(struct kgsl_device *device);
 int kgsl_active_count_wait(struct kgsl_device *device, int count);
-void kgsl_pwrctrl_busy_time(struct kgsl_device *device, u64 time, u64 busy);
+void kgsl_pwrctrl_busy_time(struct kgsl_device *device, struct devfreq_dev_status *stat);
 void kgsl_pwrctrl_set_constraint(struct kgsl_device *device,
 			struct kgsl_pwr_constraint *pwrc, uint32_t id);
 void kgsl_pwrctrl_update_l2pc(struct kgsl_device *device,

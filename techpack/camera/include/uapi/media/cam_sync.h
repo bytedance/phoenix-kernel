@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note */
 /*
  * Copyright (c) 2016-2018, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef __UAPI_CAM_SYNC_H__
@@ -23,7 +26,12 @@
 #define CAM_SYNC_USER_PAYLOAD_SIZE               2
 
 /* Device type for sync device needed for device discovery */
+#ifdef __CAMERA_EDITOR__
+/*added by liubo@pico 20221128, add pico bridge , change sync deviece function*/
+#define CAM_SYNC_DEVICE_TYPE                     (MEDIA_ENT_F_OLD_BASE | 1 << 8)
+#else
 #define CAM_SYNC_DEVICE_TYPE                     (MEDIA_ENT_F_OLD_BASE)
+#endif
 
 #define CAM_SYNC_GET_PAYLOAD_PTR(ev, type)       \
 	(type *)((char *)ev.u.data + sizeof(struct cam_sync_ev_header))

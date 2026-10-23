@@ -14,6 +14,9 @@
  *
  * You should have received a copy of the GNU General Public License along with
  * this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/module.h>
@@ -24,6 +27,7 @@
 
 #include <asm/dma-iommu.h>
 #include <soc/qcom/secure_buffer.h>
+#include "display_tracepoint.h"
 
 #include "msm_drv.h"
 #include "msm_gem.h"
@@ -413,6 +417,8 @@ static int msm_smmu_fault_handler(struct iommu_domain *domain,
 	SDE_EVT32(iova, flags);
 	DRM_ERROR("trigger dump, iova=0x%08lx, flags=0x%x\n", iova, flags);
 	DRM_ERROR("SMMU device:%s", client->dev ? client->dev->kobj.name : "");
+	lcd_error_point.flags = 1;
+	lcd_error_point.smmu_fault_err++;
 
 	/*
 	 * return -ENOSYS to allow smmu driver to dump out useful

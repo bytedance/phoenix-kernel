@@ -2,6 +2,9 @@
  *  linux/kernel/exit.c
  *
  *  Copyright (C) 1991, 1992  Linus Torvalds
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/mm.h>
@@ -996,6 +999,7 @@ SYSCALL_DEFINE1(exit_group, int, error_code)
 struct waitid_info {
 	pid_t pid;
 	pid_t killer_pid;
+    char killer_comm[TASK_COMM_LEN];
 	uid_t uid;
 	int status;
 	int cause;
@@ -1060,6 +1064,7 @@ static int wait_task_zombie(struct wait_opts *wo, struct task_struct *p)
 	pid_t killer = 0;
 	uid_t uid = from_kuid_munged(current_user_ns(), task_uid(p));
 	struct waitid_info *infop;
+    char killer_comm[TASK_COMM_LEN] = {0};
 
 	if (!likely(wo->wo_flags & WEXITED))
 		return 0;
@@ -1072,6 +1077,7 @@ static int wait_task_zombie(struct wait_opts *wo, struct task_struct *p)
 		if (wo->wo_rusage)
 			getrusage(p, RUSAGE_BOTH, wo->wo_rusage);
 		killer = p->signal->killer_pid;
+        strncpy(killer_comm, p->signal->killer_comm, TASK_COMM_LEN);
 		put_task_struct(p);
 		goto out_info;
 	}
@@ -1152,6 +1158,7 @@ static int wait_task_zombie(struct wait_opts *wo, struct task_struct *p)
 		? p->signal->group_exit_code : p->exit_code;
 	wo->wo_stat = status;
 	killer = p->signal->killer_pid;
+    strncpy(killer_comm, p->signal->killer_comm, TASK_COMM_LEN);
 
 	if (state == EXIT_TRACE) {
 		write_lock_irq(&tasklist_lock);
@@ -1181,6 +1188,7 @@ out_info:
 		infop->pid = pid;
 		infop->uid = uid;
 		infop->killer_pid = killer;
+        strncpy(infop->killer_comm, killer_comm, TASK_COMM_LEN);
 	}
 
 	return pid;
@@ -1603,7 +1611,7 @@ static long kernel_waitid(int which, pid_t upid, struct waitid_info *infop,
 	put_pid(pid);
 	return ret;
 }
-static unsigned char comm_exited[TASK_COMM_LEN] = "task_exited";
+
 SYSCALL_DEFINE5(waitid, int, which, pid_t, upid, struct siginfo __user *,
 		infop, int, options, struct rusage __user *, ru)
 {
@@ -1611,7 +1619,6 @@ SYSCALL_DEFINE5(waitid, int, which, pid_t, upid, struct siginfo __user *,
 	struct waitid_info info = {.status = 0};
 	long err = kernel_waitid(which, upid, &info, options, ru ? &r : NULL);
 	int signo = 0;
-	struct task_struct *killer = NULL;
 
 	if (err > 0) {
 		signo = SIGCHLD;
@@ -1626,19 +1633,8 @@ SYSCALL_DEFINE5(waitid, int, which, pid_t, upid, struct siginfo __user *,
 		return -EFAULT;
 
 	if (info.killer_pid) {
-		unsigned char comm[TASK_COMM_LEN];
-		bool task_alive = false;
-		rcu_read_lock();
-		killer = find_task_by_vpid(info.killer_pid);
-		if (killer) {
-			task_alive = true;
-			get_task_comm(comm, killer);
-		}
-		rcu_read_unlock();
-		if (task_alive)
-			copy_to_user((char __user *)infop->si_killer_comm, comm, TASK_COMM_LEN);
-		else
-			copy_to_user((char __user *)infop->si_killer_comm, comm_exited, TASK_COMM_LEN);
+        info.killer_comm[TASK_COMM_LEN-1] = '\0';
+        copy_to_user((char __user *)infop->si_killer_comm, info.killer_comm, TASK_COMM_LEN);
 	}
 
 	user_access_begin();

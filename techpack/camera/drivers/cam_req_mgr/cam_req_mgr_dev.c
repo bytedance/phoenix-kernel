@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/module.h>
@@ -26,6 +29,7 @@
 #include "cam_common_util.h"
 #ifdef __CAMERA_EDITOR__
 #include "pico_camera_sysfs_utils.h"
+#include "cam_subdevice_hub.h"
 #endif
 
 //Increase queue size for multiple high frame rate cameras
@@ -280,14 +284,40 @@ static int cam_subscribe_event(struct v4l2_fh *fh,
 		&g_cam_v4l2_ops);
 }
 
+#ifdef __CAMERA_EDITOR__
+int bridge_cam_subscribe_event(struct v4l2_fh *fh,
+	const struct v4l2_event_subscription *sub)
+{
+	CAM_INFO(CAM_CRM, "bridge_cam_subscribe_event");
+	return v4l2_event_subscribe(fh, sub, CAM_REQ_MGR_EVENT_MAX,
+		&g_cam_v4l2_ops);
+}
+EXPORT_SYMBOL(bridge_cam_subscribe_event);
+#endif
 static int cam_unsubscribe_event(struct v4l2_fh *fh,
 	const struct v4l2_event_subscription *sub)
 {
 	return v4l2_event_unsubscribe(fh, sub);
 }
 
+
+#ifdef __CAMERA_EDITOR__
+int bridge_cam_unsubscribe_event(struct v4l2_fh *fh,
+	const struct v4l2_event_subscription *sub)
+{
+	CAM_INFO(CAM_CRM, "bridge_cam_unsubscribe_event");
+	return v4l2_event_unsubscribe(fh, sub);
+}
+EXPORT_SYMBOL(bridge_cam_unsubscribe_event);
+#endif
+
+#ifdef __CAMERA_EDITOR__
+long crm_cam_private_ioctl(struct file *file, void *fh,
+	bool valid_prio, unsigned int cmd, void *arg)
+#else
 static long cam_private_ioctl(struct file *file, void *fh,
 	bool valid_prio, unsigned int cmd, void *arg)
+#endif
 {
 	int rc;
 	struct cam_control *k_ioctl;
@@ -579,7 +609,11 @@ static long cam_private_ioctl(struct file *file, void *fh,
 static const struct v4l2_ioctl_ops g_cam_ioctl_ops = {
 	.vidioc_subscribe_event = cam_subscribe_event,
 	.vidioc_unsubscribe_event = cam_unsubscribe_event,
+#ifdef __CAMERA_EDITOR__
+	.vidioc_default = crm_cam_private_ioctl,
+#else
 	.vidioc_default = cam_private_ioctl,
+#endif
 };
 
 static int cam_video_device_setup(void)
@@ -612,9 +646,17 @@ static int cam_video_device_setup(void)
 	g_dev.video->entity.function = CAM_VNODE_DEVICE_TYPE;
 	g_dev.video->entity.name = video_device_node_name(g_dev.video);
 
+#ifdef __CAMERA_EDITOR__
+	/*added by liubo@pico 20221128, add pico bridge, handle video device register*/
+	cam_device_hub_handle_video_device_register(g_dev.video, &g_dev.cam_device_hub_private);
+#endif
 	return rc;
 
 entity_fail:
+#ifdef __CAMERA_EDITOR__
+	/*added by liubo@pico 20221128, add pico bridge, handle video device unregister*/
+	cam_device_hub_handle_video_device_unregister(g_dev.video);
+#endif
 	video_unregister_device(g_dev.video);
 v4l2_fail:
 	video_device_release(g_dev.video);
@@ -640,12 +682,20 @@ int cam_req_mgr_notify_message(struct cam_req_mgr_message *msg,
 	memcpy(ev_header, msg, sizeof(struct cam_req_mgr_message));
 	v4l2_event_queue(g_dev.video, &event);
 
+#ifdef __CAMERA_EDITOR__
+	/*added by liubo@pico 20221128, add pico bridge, handle event*/
+	cam_device_hub_handle_event(g_dev.video, &event);
+#endif
 	return 0;
 }
 EXPORT_SYMBOL(cam_req_mgr_notify_message);
 
 void cam_video_device_cleanup(void)
 {
+#ifdef __CAMERA_EDITOR__
+	/*added by liubo@pico 20221128, add pico bridge, handle video device unregister*/
+	cam_device_hub_handle_video_device_unregister(g_dev.video);
+#endif
 	video_unregister_device(g_dev.video);
 	video_device_release(g_dev.video);
 	g_dev.video = NULL;
@@ -731,6 +781,10 @@ int cam_unregister_subdev(struct cam_subdev *csd)
 	}
 
 	mutex_lock(&g_dev.dev_lock);
+#ifdef __CAMERA_EDITOR__
+	/*added by liubo@pico 20221128, add pico bridge, handle video device unregister*/
+	cam_device_hub_handle_vl42_subdevice_unregister(g_dev.video, &csd->sd);
+#endif
 	v4l2_device_unregister_subdev(&csd->sd);
 	g_dev.count--;
 	mutex_unlock(&g_dev.dev_lock);
@@ -860,6 +914,11 @@ int cam_dev_mgr_create_subdev_nodes(void)
 	}
 
 	list_for_each_entry(sd, &g_dev.v4l2_dev->subdevs, list) {
+#ifdef __CAMERA_EDITOR__
+		//must call after entity set names
+		/*added by liubo@pico 20221128, add pico bridge, handle sub dev register*/
+		cam_device_hub_handle_vl42_subdevice_register(g_dev.video, sd);
+#endif
 		if (!(sd->flags & V4L2_SUBDEV_FL_HAS_DEVNODE))
 			continue;
 		sd->entity.name = video_device_node_name(sd->devnode);

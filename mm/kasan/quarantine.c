@@ -16,6 +16,9 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
  * General Public License for more details.
  *
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/gfp.h>
@@ -153,7 +156,7 @@ static void qlink_free(struct qlist_node *qlink, struct kmem_cache *cache)
 
 static void qlist_free_all(struct qlist_head *q, struct kmem_cache *cache)
 {
-	struct qlist_node *qlink;
+	struct qlist_node *qlink = NULL;
 
 	if (unlikely(qlist_empty(q)))
 		return;
@@ -173,7 +176,7 @@ static void qlist_free_all(struct qlist_head *q, struct kmem_cache *cache)
 void quarantine_put(struct kasan_free_meta *info, struct kmem_cache *cache)
 {
 	unsigned long flags;
-	struct qlist_head *q;
+	struct qlist_head *q = NULL;
 	struct qlist_head temp = QLIST_INIT;
 
 	/*
@@ -289,7 +292,7 @@ static void per_cpu_remove_cache(void *arg)
 {
 	struct kmem_cache *cache = arg;
 	struct qlist_head to_free = QLIST_INIT;
-	struct qlist_head *q;
+	struct qlist_head *q = NULL;
 
 	q = this_cpu_ptr(&cpu_quarantine);
 	qlist_move_cache(q, &to_free, cache);

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2018, 2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include "cam_actuator_dev.h"
@@ -9,8 +12,14 @@
 #include "cam_actuator_core.h"
 #include "cam_trace.h"
 
+#ifdef __CAMERA_EDITOR__
+/*liubo@pico camera, 20230109 changed for release resource when process crashed*/
+long cam_actuator_subdev_ioctl(struct v4l2_subdev *sd,
+	unsigned int cmd, void *arg)
+#else
 static long cam_actuator_subdev_ioctl(struct v4l2_subdev *sd,
 	unsigned int cmd, void *arg)
+#endif
 {
 	int rc = 0;
 	struct cam_actuator_ctrl_t *a_ctrl =

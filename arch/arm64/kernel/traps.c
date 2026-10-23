@@ -15,6 +15,9 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/bug.h>
@@ -61,14 +64,10 @@ static const char *handler[]= {
 };
 
 int show_unhandled_signals = 0;
-static bool stack_ovf_panic = false;
 
-static void dump_backtrace_entry(unsigned long where, unsigned long depth, unsigned long fun_depth)
+static void dump_backtrace_entry(unsigned long where, long depth, unsigned long fun_depth)
 {
-	if (stack_ovf_panic)
-		printk(" %pS, depth=%lu/%lu\n", (void *)where, fun_depth, depth);
-	else
-		printk(" %pS\n", (void *)where);
+	printk(" %pS, depth=%lu/%ld\n", (void *)where, fun_depth, depth);
 }
 
 static void __dump_instr(const char *lvl, struct pt_regs *regs)
@@ -113,6 +112,9 @@ void dump_backtrace(struct pt_regs *regs, struct task_struct *tsk)
 	unsigned long cur_fp = 0;
 	unsigned long callee_fp;
 	unsigned long callee_depth;
+	unsigned long stack_size;
+	unsigned long stack_in_align;
+	long total_depth;
 
 	pr_debug("%s(regs = %p tsk = %p)\n", __func__, regs, tsk);
 
@@ -166,17 +168,35 @@ void dump_backtrace(struct pt_regs *regs, struct task_struct *tsk)
 			break;
 		}
 
+		if (on_irq_stack(callee_fp, NULL))
+			stack_size = IRQ_STACK_SIZE;
+		else if (on_overflow_stack(callee_fp, NULL))
+			stack_size = OVERFLOW_STACK_SIZE;
+		else
+			stack_size = THREAD_SIZE;
+
+		if (on_overflow_stack(callee_fp, NULL)) {
+			total_depth = (unsigned long)raw_cpu_ptr(overflow_stack) +
+				OVERFLOW_STACK_SIZE - callee_fp;
+		} else {
+			stack_in_align = (callee_fp & (THREAD_ALIGN - 1));
+			if (stack_in_align <= stack_size)
+				total_depth = (long)stack_size - (long)stack_in_align;
+			else
+				total_depth = (long)stack_in_align - (long)(THREAD_ALIGN);
+		}
+
 		/* the unwind frame might go across task stack and irq/exception stack, in which case
 		 * (frame.fp-callee_fp) could be meaningless.
 		 * */
-		if((frame.fp > callee_fp) && (frame.fp <= (callee_fp + THREAD_SIZE))) {
+		if ((frame.fp > callee_fp) && (frame.fp <= (callee_fp + stack_size))) {
 			callee_depth = frame.fp - callee_fp;
 		} else
 			callee_depth = 0;
 
 		/* skip until specified stack frame */
 		if (!skip) {
-			dump_backtrace_entry(frame.pc, THREAD_SIZE - (callee_fp & (THREAD_SIZE - 1)), callee_depth);
+			dump_backtrace_entry(frame.pc, total_depth, callee_depth);
 		} else if (frame.fp == regs->regs[29]) {
 			skip = 0;
 			/*
@@ -186,7 +206,7 @@ void dump_backtrace(struct pt_regs *regs, struct task_struct *tsk)
 			 * at which an exception has taken place, use regs->pc
 			 * instead.
 			 */
-			dump_backtrace_entry(regs->pc, THREAD_SIZE - (callee_fp & (THREAD_SIZE - 1)), callee_depth);
+			dump_backtrace_entry(regs->pc, total_depth, callee_depth);
 		}
 		callee_fp = frame.fp;
 	} while (!unwind_frame(tsk, &frame));
@@ -866,7 +886,7 @@ asmlinkage void handle_bad_stack(struct pt_regs *regs)
 	pr_emerg("Task stack:     [0x%016lx..0x%016lx]\n",
 		 tsk_stk, tsk_stk + THREAD_SIZE);
 	pr_emerg("IRQ stack:      [0x%016lx..0x%016lx]\n",
-		 irq_stk, irq_stk + THREAD_SIZE);
+		 irq_stk, irq_stk + IRQ_STACK_SIZE);
 	pr_emerg("Overflow stack: [0x%016lx..0x%016lx]\n",
 		 ovf_stk, ovf_stk + OVERFLOW_STACK_SIZE);
 
@@ -876,7 +896,6 @@ asmlinkage void handle_bad_stack(struct pt_regs *regs)
 	 * We use nmi_panic to limit the potential for recusive overflows, and
 	 * to get a better stack trace.
 	 */
-	stack_ovf_panic = true;
 	nmi_panic(NULL, "kernel stack overflow");
 	cpu_park_loop();
 }

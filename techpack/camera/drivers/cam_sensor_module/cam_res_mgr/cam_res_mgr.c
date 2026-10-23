@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2018, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/init.h>
@@ -377,14 +380,20 @@ static bool cam_res_mgr_gpio_is_shared(uint gpio)
 	bool found = false;
 	struct cam_res_mgr_dt *dt = &cam_res->dt;
 
+#ifndef __CAMERA_EDITOR__
+/*liubo@pico camera, 20230128 gpio can not acquired when two thread acquire at same time*/
 	mutex_lock(&cam_res->gpio_res_lock);
+#endif
 	for (; index < dt->num_shared_gpio; index++) {
 		if (gpio == dt->shared_gpio[index]) {
 			found = true;
 			break;
 		}
 	}
+#ifndef __CAMERA_EDITOR__
+/*liubo@pico camera, 20230128 gpio can not acquired when two thread acquire at same time*/
 	mutex_unlock(&cam_res->gpio_res_lock);
+#endif
 
 	return found;
 }
@@ -396,15 +405,23 @@ int cam_res_mgr_gpio_request(struct device *dev, uint gpio,
 	bool found = false;
 	struct cam_gpio_res *gpio_res = NULL;
 
+#ifdef __CAMERA_EDITOR__
+/*liubo@pico camera, 20230128 gpio can not acquired when two thread acquire at same time*/
+	mutex_lock(&cam_res->gpio_res_lock);
+#endif
 	if (cam_res && cam_res->shared_gpio_enabled) {
+#ifndef __CAMERA_EDITOR__
 		mutex_lock(&cam_res->gpio_res_lock);
+#endif
 		list_for_each_entry(gpio_res, &cam_res->gpio_res_list, list) {
 			if (gpio == gpio_res->gpio) {
 				found = true;
 				break;
 			}
 		}
+#ifndef __CAMERA_EDITOR__
 		mutex_unlock(&cam_res->gpio_res_lock);
+#endif
 	}
 
 	/*
@@ -419,6 +436,10 @@ int cam_res_mgr_gpio_request(struct device *dev, uint gpio,
 		if (rc) {
 			CAM_ERR(CAM_RES, "gpio %d:%s request fails",
 				gpio, label);
+#ifdef __CAMERA_EDITOR__
+/*liubo@pico camera, 20230128 gpio can not acquired when two thread acquire at same time*/
+			mutex_unlock(&cam_res->gpio_res_lock);
+#endif
 			return rc;
 		}
 	}
@@ -433,15 +454,26 @@ int cam_res_mgr_gpio_request(struct device *dev, uint gpio,
 		cam_res_mgr_gpio_is_shared(gpio)) {
 
 		gpio_res = kzalloc(sizeof(struct cam_gpio_res), GFP_KERNEL);
+#ifdef __CAMERA_EDITOR__
+/*liubo@pico camera, 20230128 gpio can not acquired when two thread acquire at same time*/
+		if (!gpio_res) {
+			mutex_unlock(&cam_res->gpio_res_lock);
+			return -ENOMEM;
+		}
+#else
 		if (!gpio_res)
 			return -ENOMEM;
+#endif
 
 		gpio_res->gpio = gpio;
 		gpio_res->power_on_count = 0;
 		INIT_LIST_HEAD(&gpio_res->list);
 		INIT_LIST_HEAD(&gpio_res->dev_list);
 
+#ifndef __CAMERA_EDITOR__
+/*liubo@pico camera, 20230128 gpio can not acquired when two thread acquire at same time*/
 		mutex_lock(&cam_res->gpio_res_lock);
+#endif
 		rc = cam_res_mgr_add_device(dev, gpio_res);
 		if (rc) {
 			kfree(gpio_res);
@@ -450,7 +482,10 @@ int cam_res_mgr_gpio_request(struct device *dev, uint gpio,
 		}
 
 		list_add_tail(&gpio_res->list, &cam_res->gpio_res_list);
+#ifndef __CAMERA_EDITOR__
+/*liubo@pico camera, 20230128 gpio can not acquired when two thread acquire at same time*/
 		mutex_unlock(&cam_res->gpio_res_lock);
+#endif
 	}
 
 	if (found && cam_res
@@ -458,7 +493,10 @@ int cam_res_mgr_gpio_request(struct device *dev, uint gpio,
 		struct cam_dev_res *dev_res = NULL;
 
 		found = 0;
+#ifndef __CAMERA_EDITOR__
+/*liubo@pico camera, 20230128 gpio can not acquired when two thread acquire at same time*/
 		mutex_lock(&cam_res->gpio_res_lock);
+#endif
 		list_for_each_entry(dev_res, &gpio_res->dev_list, list) {
 			if (dev_res->dev == dev) {
 				found = 1;
@@ -469,8 +507,15 @@ int cam_res_mgr_gpio_request(struct device *dev, uint gpio,
 		if (!found)
 			rc = cam_res_mgr_add_device(dev, gpio_res);
 
+#ifndef __CAMERA_EDITOR__
+/*liubo@pico camera, 20230128 gpio can not acquired when two thread acquire at same time*/
 		mutex_unlock(&cam_res->gpio_res_lock);
+#endif
 	}
+#ifdef __CAMERA_EDITOR__
+/*liubo@pico camera, 20230128 gpio can not acquired when two thread acquire at same time*/
+	mutex_unlock(&cam_res->gpio_res_lock);
+#endif
 
 	return rc;
 }

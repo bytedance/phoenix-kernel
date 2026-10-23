@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note */
 /*
  * Copyright (c) 2016-2019, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef __UAPI_CAM_DEFS_H__
@@ -10,6 +13,11 @@
 #include <linux/types.h>
 #include <linux/ioctl.h>
 
+#ifdef __CAMERA_EDITOR__
+#include <linux/socket.h>
+#include <linux/un.h>
+#define QCAMERA_DUMP_FRM_LOCATION "/data/vendor/camera/"
+#endif
 
 /* camera op codes */
 #define CAM_COMMON_OPCODE_BASE                  0x100
@@ -30,6 +38,7 @@
 
 #define CAM_EXT_OPCODE_BASE                     0x200
 #define CAM_CONFIG_DEV_EXTERNAL                 (CAM_EXT_OPCODE_BASE + 0x1)
+
 
 /* camera handle type */
 #define CAM_HANDLE_USER_POINTER                 1
@@ -879,4 +888,113 @@ struct cam_dump_req_cmd {
 	int32_t        dev_handle;
 };
 
+#ifdef __CAMERA_EDITOR__
+
+
+
+typedef enum {
+    /* followings are per camera */
+    CAM_MAPPING_BUF_TYPE_STREAM_USER_BUF,   /* mapping user ptr stream buffers */
+    CAM_MAPPING_BUF_TYPE_MAX
+} cam_mapping_buf_type;
+
+typedef struct {
+    uint32_t stream_id;   /* stream id: valid if STREAM_BUF */
+    uint32_t frame_idx;   /* frame index: valid if type is STREAM_BUF */
+    int32_t plane_idx;    /* planner index. valid if type is STREAM_BUF.
+                           * -1 means all planners shanre the same fd;
+                           * otherwise, each planner has its own fd */
+    uint32_t cookie;      /* could be job_id(uint32_t) to identify mapping job */
+    int32_t fd;           /* origin fd */
+    size_t size;          /* size of the buffer */
+	int32_t hHandle;
+    void *buffer;         /* Buffer pointer */
+} cam_buf_map_type;
+
+typedef struct {
+    uint32_t stream_id;   /* stream id: valid if STREAM_BUF */
+    uint32_t frame_idx;   /* frame index: valid if STREAM_BUF or HIST_BUF */
+    int32_t plane_idx;    /* planner index. valid if type is STREAM_BUF.
+                           * -1 means all planners shanre the same fd;
+                           * otherwise, each planner has its own fd */
+    uint32_t cookie;      /* could be job_id(uint32_t) to identify unmapping job */
+} cam_buf_unmap_type;
+
+typedef enum {
+    CAM_MAPPING_TYPE_FD_MAPPING,
+    CAM_MAPPING_TYPE_FD_UNMAPPING,
+    CAM_MAPPING_TYPE_MAX
+} cam_bridge_sock_mapping_type;
+
+
+typedef struct cam_bridge_sock_packet {
+    cam_bridge_sock_mapping_type msg_type;
+    union {
+        cam_buf_map_type buf_map;
+        cam_buf_unmap_type buf_unmap;
+    } payload;
+} cam_bridge_sock_packet_t;
+
+/**
+ * struct cam_bridge_reqbufs_cmd
+ *        request vb2 buffers
+ *
+ * @v4l2_requestbuffers   : Request buffer information
+ * @is_camx               : flag for queue identifier
+ */
+struct cam_bridge_reqbufs_cmd {
+	struct 		   v4l2_requestbuffers req;
+	bool           is_camx;
+};
+
+/**
+ * struct cam_bridge_qbuf_cmd
+ *        request vb2 buffers
+ *
+ * @v4l2_buffer           : vb2 buffer information
+ * @is_camx               : flag for queue identifier
+ */
+struct cam_bridge_qbuf_cmd {
+	struct 		   v4l2_buffer buffer;
+	bool           is_camx;
+};
+
+/**
+ * struct cam_bridge_dqbuf_cmd
+ *        request vb2 buffers
+ *
+ * @v4l2_buffer           : vb2 buffer information
+ * @is_camx               : flag for queue identifier
+ */
+struct cam_bridge_dqbuf_cmd {
+	struct 		   v4l2_buffer buffer;
+	bool           is_camx;
+};
+
+/**
+ * struct cam_bridge_streamon_cmd
+ *
+ *
+ * @buf_type           	  : v4l2_buf_type
+ * @is_camx               : flag for queue identifier
+ */
+struct cam_bridge_streamon_cmd {
+	enum v4l2_buf_type  buf_type;
+	bool           	    is_camx;
+};
+
+
+/**
+ * struct cam_bridge_streamoff_cmd
+ *
+ *
+ * @buf_type           	  : v4l2_buf_type
+ * @is_camx               : flag for queue identifier
+ */
+struct cam_bridge_streamoff_cmd {
+	enum v4l2_buf_type  buf_type;
+	bool           	    is_camx;
+};
+
+#endif
 #endif /* __UAPI_CAM_DEFS_H__ */

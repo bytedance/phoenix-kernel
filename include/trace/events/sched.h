@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+// This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+// affiliates on 2022/10/15
 #undef TRACE_SYSTEM
 #define TRACE_SYSTEM sched
 
@@ -905,6 +907,10 @@ TRACE_EVENT(sched_load_cfs_rq,
 		__field(	unsigned long,	load			)
 		__field(	unsigned long,	rbl_load		)
 		__field(	unsigned long,	util			)
+
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+		__field(	unsigned long,	util_cpusetpromotion			)
+#endif
 	),
 
 	TP_fast_assign(
@@ -914,11 +920,20 @@ TRACE_EVENT(sched_load_cfs_rq,
 		__entry->load		= cfs_rq->avg.load_avg;
 		__entry->rbl_load 	= cfs_rq->avg.runnable_load_avg;
 		__entry->util		= cfs_rq->avg.util_avg;
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+		__entry->util_cpusetpromotion		= cfs_rq->avg.util_avg_cpusetpromotion;
+#endif
 	),
 
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	TP_printk("cpu=%d path=%s load=%lu rbl_load=%lu util=%lu util_cpuset_promotion %lu",
+		  __entry->cpu, __get_str(path), __entry->load,
+		  __entry->rbl_load,__entry->util,__entry->util_cpusetpromotion)
+#else
 	TP_printk("cpu=%d path=%s load=%lu rbl_load=%lu util=%lu",
 		  __entry->cpu, __get_str(path), __entry->load,
 		  __entry->rbl_load,__entry->util)
+#endif
 );
 
 /*
@@ -962,6 +977,9 @@ TRACE_EVENT(sched_load_avg_cpu,
 		__field(int,		cpu)
 		__field(unsigned long,	load_avg)
 		__field(unsigned long,	util_avg)
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+		__field(unsigned long,  util_avg_cpusetpromotion)
+#endif
 		__field(unsigned long,	util_avg_pelt)
 		__field(u32,		util_avg_walt)
 	),
@@ -970,6 +988,9 @@ TRACE_EVENT(sched_load_avg_cpu,
 		__entry->cpu                    = cpu;
 		__entry->load_avg               = cfs_rq->avg.load_avg;
 		__entry->util_avg               = cfs_rq->avg.util_avg;
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+		__entry->util_avg_cpusetpromotion               = cfs_rq->avg.util_avg_cpusetpromotion;
+#endif
 		__entry->util_avg_pelt  = cfs_rq->avg.util_avg;
 		__entry->util_avg_walt  = 0;
 #ifdef CONFIG_SCHED_WALT
@@ -980,9 +1001,15 @@ TRACE_EVENT(sched_load_avg_cpu,
 #endif
 	),
 
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	TP_printk("cpu=%d load_avg=%lu util_avg=%lu util_avg_cpusetpromotion=%lu util_avg_pelt=%lu util_avg_walt=%u",
+		__entry->cpu, __entry->load_avg, __entry->util_avg, __entry->util_avg_cpusetpromotion,
+		__entry->util_avg_pelt, __entry->util_avg_walt)
+#else
 	TP_printk("cpu=%d load_avg=%lu util_avg=%lu util_avg_pelt=%lu util_avg_walt=%u",
 		__entry->cpu, __entry->load_avg, __entry->util_avg,
 		__entry->util_avg_pelt, __entry->util_avg_walt)
+#endif
 );
 
 
@@ -1105,19 +1132,40 @@ TRACE_EVENT(sched_util_est_cpu,
 	TP_STRUCT__entry(
 		__field(int,		cpu)
 		__field(unsigned int,	util_avg)
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+		__field(unsigned int,	util_avg_cpusetpromotion)
+#endif
 		__field(unsigned int,	util_est_enqueued)
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+		__field(unsigned int,	util_est_enqueued_cpusetpromotion)
+#endif
 	),
 
 	TP_fast_assign(
 		__entry->cpu			= cpu;
 		__entry->util_avg		= cfs_rq->avg.util_avg;
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+		__entry->util_avg_cpusetpromotion		= cfs_rq->avg.util_avg_cpusetpromotion;
+#endif
 		__entry->util_est_enqueued	= cfs_rq->avg.util_est.enqueued;
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+		__entry->util_est_enqueued_cpusetpromotion	= cfs_rq->avg.util_est.enqueued_cpusetpromotion;
+#endif
 	),
 
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	TP_printk("cpu=%d util_avg=%u util_avg_cpusetpromotion=%u util_est_enqueued=%u util_est_enqueued_cpusetpromotion=%u",
+		  __entry->cpu,
+		  __entry->util_avg,
+		  __entry->util_avg_cpusetpromotion,
+		  __entry->util_est_enqueued,
+		 __entry->util_est_enqueued_cpusetpromotion)
+#else
 	TP_printk("cpu=%d util_avg=%u util_est_enqueued=%u",
 		  __entry->cpu,
 		  __entry->util_avg,
 		  __entry->util_est_enqueued)
+#endif
 );
 
 TRACE_EVENT(sched_cpu_util,

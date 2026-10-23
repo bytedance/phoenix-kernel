@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2008-2019, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef ____ADRENO_DISPATCHER_H
@@ -32,6 +35,7 @@ extern unsigned int adreno_drawobj_timeout;
  * @expires: The jiffies value at which this drawqueue has run too long
  */
 struct adreno_dispatcher_drawqueue {
+	spinlock_t drawq_lock;
 	struct kgsl_drawobj_cmd *cmd_q[ADRENO_DISPATCH_DRAWQUEUE_SIZE];
 	unsigned int inflight;
 	unsigned int head;

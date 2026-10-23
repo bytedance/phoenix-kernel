@@ -13,6 +13,9 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #define pr_fmt(fmt)	"GICv3: " fmt
@@ -412,7 +415,30 @@ static u64 gic_mpidr_to_affinity(unsigned long mpidr)
 
 	return aff;
 }
+irq_hook int_hook;
 
+static inline void int_enter(unsigned int dir, unsigned int irq_num)
+{
+    if(int_hook)
+        int_hook(dir, irq_num);
+}
+
+static inline void int_outer(unsigned int dir, unsigned int irq_num)
+{
+    if(int_hook)
+        int_hook(dir, irq_num);
+}
+
+
+void irq_register_notifier(irq_hook hook_func)
+{
+    int_hook = hook_func;
+}
+
+void irq_unregister_notifier(void)
+{
+    int_hook = NULL;
+}
 static asmlinkage void __exception_irq_entry gic_handle_irq(struct pt_regs *regs)
 {
 	u32 irqnr;
@@ -424,6 +450,7 @@ static asmlinkage void __exception_irq_entry gic_handle_irq(struct pt_regs *regs
 			int err;
 
 			uncached_logk(LOGK_IRQ, (void *)(uintptr_t)irqnr);
+                        int_enter(IRQ_ENTER_MAGIC, irqnr);
 			if (static_branch_likely(&supports_deactivate_key))
 				gic_write_eoir(irqnr);
 			else
@@ -439,6 +466,7 @@ static asmlinkage void __exception_irq_entry gic_handle_irq(struct pt_regs *regs
 					gic_write_eoir(irqnr);
 				}
 			}
+                        int_outer(IRQ_EXIT_MAGIC, irqnr);
 			continue;
 		}
 		if (irqnr < 16) {
@@ -454,7 +482,9 @@ static asmlinkage void __exception_irq_entry gic_handle_irq(struct pt_regs *regs
 			 * that any shared data read by handle_IPI will
 			 * be read after the ACK.
 			 */
+                        int_enter(IRQ_ENTER_MAGIC, irqnr);
 			handle_IPI(irqnr, regs);
+                        int_outer(IRQ_EXIT_MAGIC, irqnr);
 #else
 			WARN_ONCE(true, "Unexpected SGI received!\n");
 #endif

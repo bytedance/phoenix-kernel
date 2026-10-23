@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef _DSI_DEFS_H_
@@ -291,6 +294,7 @@ enum dsi_cmd_set_type {
     DSI_CMD_SET_POST_90_NT57900,
     DSI_CMD_SET_POST_120_NT57900,
 	DSI_CMD_SET_ON_P1,
+	DSI_CMD_SET_ON_SEC,
 	DSI_CMD_SET_PRE_OFF,
 	DSI_CMD_SET_OFF,
 	DSI_CMD_SET_POST_OFF,

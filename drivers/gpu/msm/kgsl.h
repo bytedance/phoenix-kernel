@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2008-2021, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #ifndef __KGSL_H
 #define __KGSL_H
@@ -12,8 +15,18 @@
 #include <linux/compat.h>
 #include <uapi/linux/msm_kgsl.h>
 #include <linux/sched.h>
+#include <linux/kgsl_swap.h>
 #include "kgsl_gmu_core.h"
 #include "kgsl_pwrscale.h"
+//Smt:[FEAT_EGL_STATISTIC] {@
+#include <config/ProductConfig.h>
+
+#ifndef FEAT_EGL_STATISTIC
+#define FEAT_EGL_STATISTIC 0
+#endif
+//@}
+
+#define GPU_CLK_FREQ    192     // 19.2 Mhz
 
 /*
  * --- kgsl drawobj flags ---
@@ -194,6 +207,30 @@ struct kgsl_memdesc_ops {
 /* The page pointer array backing this memdesc was freed after mapping */
 #define KGSL_MEMDESC_PAGES_ARRAY_FREED BIT(12)
 
+#ifdef CONFIG_GRAPHIC_SWAP
+struct kgsl_memdesc_swap_ops {
+	int (*pageout_locked)(struct kgsl_memdesc *memdesc,
+			struct kgsl_process_swap *proc_swap, loff_t *offset);
+	int (*unmap_iova_and_kern)(struct kgsl_memdesc *memdesc,
+			struct kgsl_process_swap *proc_swap);
+	long (*readpage_locked)(struct kgsl_memdesc *memdesc,
+            struct kgsl_process_swap *proc_swap);
+	void (*release)(struct kgsl_memdesc *memdesc);
+};
+
+struct kgsl_memdesc_swap {
+	atomic_t swapped;
+	struct kgsl_memdesc_swap_ops *ops;
+	struct page **abandoned;
+#if USE_SPINLOCK
+	spinlock_t lock;
+#else
+	struct mutex lock;
+#endif
+	unsigned long start;
+};
+#endif
+
 /**
  * struct kgsl_memdesc - GPU memory object descriptor
  * @pagetable: Pointer to the pagetable that the object is mapped in
@@ -221,6 +258,9 @@ struct kgsl_memdesc {
 	uint64_t size;
 	atomic_long_t physsize;
 	atomic_long_t mapsize;
+#if FEAT_EGL_STATISTIC
+	atomic_long_t client_count;
+#endif
 	unsigned int priv;
 	struct sg_table *sgt;
 	struct kgsl_memdesc_ops *ops;
@@ -230,6 +270,9 @@ struct kgsl_memdesc {
 	struct page **pages;
 	unsigned int page_count;
 	unsigned int cur_bindings;
+#ifdef CONFIG_GRAPHIC_SWAP
+	struct kgsl_memdesc_swap *swap;
+#endif
 	/*
 	 * @lock: Spinlock to protect the gpuaddr from being accessed by
 	 * multiple entities trying to map the same SVM region at once
@@ -288,6 +331,10 @@ struct kgsl_mem_entry {
 	 * debugfs accounting
 	 */
 	atomic_t map_count;
+#ifdef CONFIG_GRAPHIC_SWAP
+	struct list_head swapout_node;
+	struct list_head swapin_node;
+#endif
 };
 
 struct kgsl_device_private;
@@ -307,7 +354,8 @@ typedef void (*kgsl_event_func)(struct kgsl_device *, struct kgsl_event_group *,
  * @created: Jiffies when the event was created
  * @work: Work struct for dispatching the callback
  * @result: KGSL event result type to pass to the callback
- * group: The event group this event belongs to
+ * @group: The event group this event belongs to
+ * @sync: sync processing event if true
  */
 struct kgsl_event {
 	struct kgsl_device *device;
@@ -320,6 +368,7 @@ struct kgsl_event {
 	struct work_struct work;
 	int result;
 	struct kgsl_event_group *group;
+	bool sync;
 };
 
 typedef int (*readtimestamp_func)(struct kgsl_device *, void *,
@@ -435,14 +484,21 @@ long kgsl_ioctl_sparse_unbind(struct kgsl_device_private *dev_priv,
 					unsigned int cmd, void *data);
 long kgsl_ioctl_gpu_sparse_command(struct kgsl_device_private *dev_priv,
 					unsigned int cmd, void *data);
+long kgsl_ioctl_ctxprio_shift(struct kgsl_device_private *dev_priv,
+					unsigned int cmd, void *data);
 
 void kgsl_mem_entry_destroy(struct kref *kref);
 void kgsl_mem_entry_destroy_deferred(struct kref *kref);
 
 struct kgsl_process_private *kgsl_get_allocator(struct kgsl_mem_entry *entry);
 
+#if FEAT_EGL_STATISTIC
+void kgsl_get_egl_counts(struct kgsl_mem_entry *entry,
+		int *egl_surface_count, int *egl_image_count, int *total_count, int *client_count);
+#else
 void kgsl_get_egl_counts(struct kgsl_mem_entry *entry,
 		int *egl_surface_count, int *egl_image_count, int *total_count);
+#endif
 
 struct kgsl_mem_entry * __must_check
 kgsl_sharedmem_find(struct kgsl_process_private *private, uint64_t gpuaddr);
@@ -465,11 +521,16 @@ void kgsl_mmu_add_global(struct kgsl_device *device,
 void kgsl_mmu_remove_global(struct kgsl_device *device,
 		struct kgsl_memdesc *memdesc);
 
+#ifdef CONFIG_GRAPHIC_SWAP
+void kgsl_memdesc_swap_init(struct kgsl_memdesc *memdesc);
+#endif
 /* Helper functions */
 pgprot_t kgsl_pgprot_modify(struct kgsl_memdesc *memdesc, pgprot_t pgprot);
 
 int kgsl_request_irq(struct platform_device *pdev, const  char *name,
 		irq_handler_t handler, void *data);
+
+bool is_runtime_context(struct kgsl_context *ctx);
 
 static inline int kgsl_gpuaddr_in_memdesc(const struct kgsl_memdesc *memdesc,
 				uint64_t gpuaddr, uint64_t size)

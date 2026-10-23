@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/bitmap.h>
@@ -28,6 +31,7 @@
 #include <linux/regulator/consumer.h>
 #include <linux/gpio.h>
 #include <linux/of_gpio.h>
+#include <soc/qcom/boot_stats.h>
 /* UART specific GENI registers */
 #define SE_UART_LOOPBACK_CFG		(0x22C)
 #define SE_UART_TX_TRANS_CFG		(0x25C)
@@ -151,11 +155,8 @@
 
 #define DMA_RX_BUF_SIZE		(2048)
 #define UART_CONSOLE_RX_WM	(2)
-#define GDMCU_LOAD_MAX_UA   150000
-static int gd_mcu_boot;
-static int gd_mcu_reset;
-static int gd_mcu_sync;
-static struct regulator *reg = NULL;
+#define MCU_LOAD_MAX_UA   	150000
+#define INPLAY_HW_VERSION	16
 struct msm_geni_serial_ver_info {
 	int hw_major_ver;
 	int hw_minor_ver;
@@ -214,6 +215,15 @@ struct msm_geni_serial_port {
 	struct completion m_cmd_timeout;
 	struct completion s_cmd_timeout;
 	bool bypass_flowc;
+	/*GD MCU*/
+	struct regulator *gd_reg;
+	int gd_mcu_boot;
+	int gd_mcu_reset;
+	int gd_mcu_sync;
+	/*INPLAY MCU*/
+	int inplay_pwr_ctr;
+	int inplay_chip_en;
+	struct regulator *inplay_reg;
 };
 
 static const struct uart_ops msm_geni_serial_pops;
@@ -557,7 +567,9 @@ static int msm_geni_serial_ioctl(struct uart_port *uport, unsigned int cmd,
 						unsigned long arg)
 {
 	int ret = -ENOIOCTLCMD;
-        u32	tmp;
+	struct msm_geni_serial_port *port = GET_DEV_PORT(uport);
+    u32	tmp;
+	uint32_t hw_version = get_hw_version();
 	switch (cmd) {
 	case TIOCPMGET: {
 		ret = vote_clock_on(uport);
@@ -575,14 +587,14 @@ static int msm_geni_serial_ioctl(struct uart_port *uport, unsigned int cmd,
 	        ret = get_user(tmp, (__u32 __user *)arg);
                 if(ret == 0){
 		   if (tmp){
-			ret = regulator_enable(reg);
+			ret = regulator_enable(port->gd_reg);
 			if (ret) {
 				dev_err(uport->dev,"unable to enable gd mcu vdd\n");
 				ret = -EPERM;
 			}
 			dev_info(uport->dev,"enable gd mcu vdd\n");
 			}else{
-			    ret = regulator_disable(reg);
+			    ret = regulator_disable(port->gd_reg);
 			    if (ret) {
 				dev_err(uport->dev,"unable to disable gd mcu vdd\n");
 				ret = -EPERM;
@@ -596,10 +608,10 @@ static int msm_geni_serial_ioctl(struct uart_port *uport, unsigned int cmd,
 		ret = get_user(tmp, (__u32 __user *)arg);
 		if(ret == 0){
 			if(tmp){
-				gpio_set_value(gd_mcu_boot, 1);//SET GPIO HIGH
+				gpio_set_value(port->gd_mcu_boot, 1);//SET GPIO HIGH
 				printk("[%s] Set GDMCU boot gpio High\n",__func__);
 			}else{
-				gpio_set_value(gd_mcu_boot, 0);//SET GPIO LOW
+				gpio_set_value(port->gd_mcu_boot, 0);//SET GPIO LOW
 				printk("[%s] Set GDMCU boot gpio Low\n",__func__);
 			}
 		}
@@ -609,10 +621,10 @@ static int msm_geni_serial_ioctl(struct uart_port *uport, unsigned int cmd,
 		ret = get_user(tmp, (__u32 __user *)arg);
 		if(ret == 0){
 			if(tmp){
-				gpio_set_value(gd_mcu_reset, 1);//SET GPIO HIGH
+				gpio_set_value(port->gd_mcu_reset, 1);//SET GPIO HIGH
 				dev_info(uport->dev,"Set GDMCU reset gpio High\n");
 			}else{
-				gpio_set_value(gd_mcu_reset, 0);//SET GPIO LOW
+				gpio_set_value(port->gd_mcu_reset, 0);//SET GPIO LOW
 				dev_info(uport->dev,"Set GDMCU reset gpio Low\n");
 			}
 		}
@@ -622,11 +634,80 @@ static int msm_geni_serial_ioctl(struct uart_port *uport, unsigned int cmd,
 		ret = get_user(tmp, (__u32 __user *)arg);
 		if(ret == 0){
 			if(tmp){
-				gpio_set_value(gd_mcu_sync, 1);//SET GPIO HIGH
+				gpio_set_value(port->gd_mcu_sync, 1);//SET GPIO HIGH
 				dev_info(uport->dev,"Set GDMCU sync gpio High\n",__func__);
 			}else{
-				gpio_set_value(gd_mcu_sync, 0);//SET GPIO LOW
+				gpio_set_value(port->gd_mcu_sync, 0);//SET GPIO LOW
 				dev_info(uport->dev,"Set GDMCU sync gpio Low\n",__func__);
+			}
+		}
+		break;
+	}
+	case STATION_BOOT_GPIO: {
+		if(hw_version >= INPLAY_HW_VERSION){
+			ret = get_user(tmp, (__u32 __user *)arg);
+			if(ret == 0){
+				if(tmp){
+					printk("%s STATION_BOOT_GPIO default\n",__func__);
+					ret = pinctrl_select_state(port->serial_rsc.geni_pinctrl, port->serial_rsc.station_boot_default);
+				}else{
+					printk("%s STATION_BOOT_GPIO low\n",__func__);
+					ret = pinctrl_select_state(port->serial_rsc.geni_pinctrl, port->serial_rsc.station_boot_low);
+				}
+			}
+		}
+		break;
+	}
+	case STATION_PWR_CTR_GPIO: {
+		/*inplay 3.3V power on/off*/
+		if(hw_version >= INPLAY_HW_VERSION){
+			ret = get_user(tmp, (__u32 __user *)arg);
+			if(ret == 0){
+				if(tmp){
+					printk("%s STATION_PWR_CTR_GPIO high\n",__func__);
+					gpio_set_value(port->inplay_pwr_ctr, 1);
+				}else{
+					printk("%s STATION_PWR_CTR_GPIO low\n",__func__);
+					gpio_set_value(port->inplay_pwr_ctr, 0);
+				}
+			}
+		}
+		break;
+	}
+	case STATION_PWR: {
+		/* inplay 1.8V*/
+		if(hw_version >= INPLAY_HW_VERSION){
+			ret = get_user(tmp, (__u32 __user *)arg);
+			if(tmp){
+				printk("%s inplay 1.8v power on\n",__func__);
+				ret = regulator_enable(port->inplay_reg);
+				if (ret) {
+						dev_err(uport->dev,"unable to enable the vdd, ret=%d", ret);
+						ret = -EPERM;
+				}
+			}else{
+				printk("%s inplay 1.8v power off\n",__func__);
+				ret = regulator_disable(port->inplay_reg);
+				if (ret) {
+						dev_err(uport->dev,"unable to disable the vdd, ret=%d", ret);
+						ret = -EPERM;
+				}
+			}
+		}
+		break;
+	}
+	case STATION_CHIP_EN_CTR: {
+		/* inplay set chip-en value*/
+		if(hw_version >= INPLAY_HW_VERSION){
+			ret = get_user(tmp, (__u32 __user *)arg);
+			if(ret == 0){
+				if(tmp){
+					printk("%s inplay set chip-en high\n",__func__);
+					gpio_set_value(port->inplay_chip_en, 1);
+				}else{
+					printk("%s inplay set chip-en low\n",__func__);
+					gpio_set_value(port->inplay_chip_en, 0);
+				}
 			}
 		}
 		break;
@@ -3109,33 +3190,136 @@ exit_ver_info:
 		se_geni_clks_off(&msm_port->serial_rsc);
 	return ret;
 }
-//PicoBSP:Alex_Ma add for uart patch porting -->start
-#ifdef CONFIG_SERIAL_CORE_CONSOLE
-extern int do_skip_serial;
-#endif
-//PicoBSP: -->end
 
-static void msm_geni_serial_gdmcu_power_init(struct platform_device *pdev)
+static void msm_geni_serial_gdmcu_power_init(struct platform_device *pdev,
+		struct msm_geni_serial_port *port)
 {
-	char   *default_name = "984000.qcom,qup_uart";
+	char   *gd_name = "984000.qcom,qup_uart";
 	int ret = 0;
-	if(strcmp(default_name,pdev->name) == 0){
-		reg = devm_regulator_get(&pdev->dev, "vdd");
-		if (IS_ERR(reg)) {
-			dev_err(&pdev->dev,"unable to get vdd supply\n");
+	dev_dbg(&pdev->dev, "%s start\n",__func__);
+	if(strcmp(gd_name,pdev->name) == 0){
+		port->gd_reg = devm_regulator_get(&pdev->dev, "vdd");
+		if (IS_ERR(port->gd_reg)) {
+			dev_err(&pdev->dev,"unable to get gd_mcu vdd supply\n");
 		}
-		ret = regulator_set_load(reg, GDMCU_LOAD_MAX_UA);
+		ret = regulator_set_load(port->gd_reg, MCU_LOAD_MAX_UA);
 		if (ret) {
 			dev_err(&pdev->dev,"vdd regulator set_load failed ret=%d", ret);
-			regulator_put(reg);
+			regulator_put(port->gd_reg);
 		}
-		ret = regulator_enable(reg);
-		if (ret) {
+		ret = regulator_enable(port->gd_reg);
+		if (port->gd_reg) {
 			dev_err(&pdev->dev,"unable to enable gd mcu vdd\n");
 		}
 	}
 }
 
+static int msm_geni_serial_gdmcu_config(struct platform_device *pdev,
+		struct msm_geni_serial_port *port)
+{
+	int ret = 0;
+	if ((port->gd_mcu_boot = of_get_named_gpio(pdev->dev.of_node, "boot-gpio", 0)) < 0){
+		dev_err(&pdev->dev, "gd mcu get boot-gpio error!\n");
+		return -ENXIO;;
+	}
+	if ((port->gd_mcu_reset = of_get_named_gpio(pdev->dev.of_node, "reset-gpio", 0)) < 0){
+		dev_err(&pdev->dev, "gd mcu get reset-gpio error!\n");
+		return -ENXIO;;
+	}
+	if ((port->gd_mcu_sync = of_get_named_gpio(pdev->dev.of_node, "sync-gpio", 0)) < 0){
+		dev_err(&pdev->dev, "gd mcu get int-gpio error!\n");
+		return -ENXIO;;
+	}
+	if (gpio_is_valid(port->gd_mcu_boot)) {
+		ret = gpio_request(port->gd_mcu_boot, "boot-gpio");
+		if(ret < 0){
+			dev_err(&pdev->dev, "gd mcu get boot-gpio request error!\n");
+		}
+		gpio_direction_output(port->gd_mcu_boot, 1);
+		gpio_set_value(port->gd_mcu_boot, 1);
+	}
+
+	if (gpio_is_valid(port->gd_mcu_reset)) {
+		ret = gpio_request(port->gd_mcu_reset, "reset-gpio");
+		if(ret < 0){
+				dev_err(&pdev->dev, "gd mcu get reset-gpio request error!\n");
+				gpio_free(port->gd_mcu_reset);
+		}
+		gpio_direction_output(port->gd_mcu_reset, 0);
+		gpio_set_value(port->gd_mcu_reset, 0);
+	}
+	if (gpio_is_valid(port->gd_mcu_sync)) {
+		ret = gpio_request(port->gd_mcu_sync, "sync-gpio");
+		if(ret < 0){
+			dev_err(&pdev->dev, "gd mcu get sync-gpio request error!\n");
+			gpio_free(port->gd_mcu_sync);
+		}
+		gpio_direction_output(port->gd_mcu_sync, 0);
+		gpio_set_value(port->gd_mcu_sync, 0);
+	}
+	return 0;
+}
+static int msm_geni_serial_station_config(struct platform_device *pdev,
+               struct msm_geni_serial_port *port)
+{
+    int ret = -EINVAL;
+    dev_dbg(&pdev->dev, "%s start\n",__func__);
+    port->inplay_chip_en = of_get_named_gpio(pdev->dev.of_node, "chip-en", 0);
+    if (gpio_is_valid(port->inplay_chip_en)) {
+        ret = devm_gpio_request(&pdev->dev, port->inplay_chip_en, "station chip-en");
+        if(ret){
+           dev_err(&pdev->dev, "%s error requesting station chip-en gpio\n",__func__);
+           goto err;
+        }
+       ret = gpio_direction_output(port->inplay_chip_en, 0);
+       if(ret){
+          dev_err(&pdev->dev, "%s error setting station chip-en gpio\n",__func__);
+          goto err;
+       }
+       gpio_set_value(port->inplay_chip_en, 1);
+    }
+    dev_dbg(&pdev->dev, "chip-en set done\n");
+
+    port->inplay_pwr_ctr = of_get_named_gpio(pdev->dev.of_node, "power-ctr", 0);
+    if (gpio_is_valid(port->inplay_pwr_ctr)) {
+       ret = devm_gpio_request(&pdev->dev, port->inplay_pwr_ctr, "station power-ctr");
+       if(ret){
+           dev_err(&pdev->dev, "%s error requesting station power-ctr gpio\n",__func__);
+           goto err;
+       }
+       ret = gpio_direction_output(port->inplay_pwr_ctr, 0);
+       if(ret){
+          dev_err(&pdev->dev, "%s error setting station power-ctr gpio\n",__func__);
+          goto err;
+       }
+       gpio_set_value(port->inplay_pwr_ctr, 1);// 3.3v enable
+    }
+    dev_dbg(&pdev->dev, "%s done\n",__func__);
+    port->inplay_reg = devm_regulator_get(&pdev->dev, "vdd");
+    if (IS_ERR(port->inplay_reg)) {
+        dev_err(&pdev->dev,"unable to get vdd supply\n");
+    }
+    ret = regulator_set_load(port->inplay_reg, MCU_LOAD_MAX_UA);
+    if (ret) {
+        dev_err(&pdev->dev,"vdd regulator set_load failed ret=%d", ret);
+        regulator_put(port->inplay_reg);
+    }
+    ret = regulator_enable(port->inplay_reg);
+    if (ret) {
+            dev_err(&pdev->dev,"unable to enable the vdd, ret=%d", ret);
+            ret = -EPERM;
+    }
+    dev_dbg(&pdev->dev, "%s end\n",__func__);
+    return ret;
+err:
+    dev_err(&pdev->dev, "%s failed\n",__func__);
+    return ret;
+}
+//PicoBSP:Alex_Ma add for uart patch porting -->start
+#ifdef CONFIG_SERIAL_CORE_CONSOLE
+extern int do_skip_serial;
+#endif
+//PicoBSP: -->end
 static int msm_geni_serial_probe(struct platform_device *pdev)
 {
 	int ret = 0;
@@ -3149,7 +3333,8 @@ static int msm_geni_serial_probe(struct platform_device *pdev)
 	struct platform_device *wrapper_pdev;
 	struct device_node *wrapper_ph_node;
 	u32 wake_char = 0;
-        char   *gd_uart_name = "984000.qcom,qup_uart";
+	char   *gd_uart_name = "984000.qcom,qup_uart";
+	char   *inplay_uart_name = "888000.qcom,qup_uart";
 	id = of_match_device(msm_geni_device_tbl, &pdev->dev);
 	if (id) {
 		dev_dbg(&pdev->dev, "%s: %s\n", __func__, id->compatible);
@@ -3168,7 +3353,9 @@ static int msm_geni_serial_probe(struct platform_device *pdev)
 	}
 #endif
 //PicoBSP: -->end
-
+	if ((strcmp(inplay_uart_name, pdev->name) == 0) && (get_hw_version() < INPLAY_HW_VERSION)){
+		return -ENODEV;
+	}
 	if (pdev->dev.of_node) {
 		if (drv->cons) {
 			line = of_alias_get_id(pdev->dev.of_node, "serial");
@@ -3284,7 +3471,13 @@ static int msm_geni_serial_probe(struct platform_device *pdev)
 
 		goto exit_geni_serial_probe;
 	}
-
+	/* GD MCU Config*/
+	if (strcmp(gd_uart_name,pdev->name) == 0){
+		msm_geni_serial_gdmcu_power_init(pdev, dev_port);
+		ret = msm_geni_serial_gdmcu_config(pdev, dev_port);
+		if (ret)
+			goto exit_geni_serial_probe;
+	}
 	/* Optional to use the Rx pin as wakeup irq */
 	dev_port->wakeup_irq = platform_get_irq(pdev, 1);
 	if ((dev_port->wakeup_irq < 0 && !is_console))
@@ -3295,6 +3488,35 @@ static int msm_geni_serial_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "No pinctrl config specified!\n");
 		ret = PTR_ERR(dev_port->serial_rsc.geni_pinctrl);
 		goto exit_geni_serial_probe;
+	}
+	/* INPLAY MCU Config*/
+	if (strcmp(inplay_uart_name,pdev->name) == 0){
+		dev_dbg(&pdev->dev,"inplay station pinctl cfg start\n");
+		dev_port->serial_rsc.station_boot_default =
+		pinctrl_lookup_state(dev_port->serial_rsc.geni_pinctrl,
+					PINCTRL_STATION_BOOT_DEFAULT);
+		if (IS_ERR_OR_NULL(dev_port->serial_rsc.station_boot_default)) {
+			dev_err(&pdev->dev, "No boot_default config specified!\n");
+			ret = PTR_ERR(dev_port->serial_rsc.station_boot_default);
+			goto exit_geni_serial_probe;
+		}
+		dev_port->serial_rsc.station_boot_low =
+		pinctrl_lookup_state(dev_port->serial_rsc.geni_pinctrl,
+					PINCTRL_STATION_BOOT_LOW);
+		if (IS_ERR_OR_NULL(dev_port->serial_rsc.station_boot_low)) {
+			dev_err(&pdev->dev, "No boot_low config specified!\n");
+			ret = PTR_ERR(dev_port->serial_rsc.station_boot_low);
+			goto exit_geni_serial_probe;
+		}
+		ret = pinctrl_select_state(dev_port->serial_rsc.geni_pinctrl, dev_port->serial_rsc.station_boot_default);
+		if(ret < 0)
+			dev_err(&pdev->dev, "station pinctl set boot default fail\n");
+		dev_dbg(&pdev->dev, "station pinctl cfg end\n");
+		ret = msm_geni_serial_station_config(pdev, dev_port);
+		if(ret){
+		dev_err(&pdev->dev, "station config fail\n");
+			goto exit_geni_serial_probe;
+		}
 	}
 	dev_port->serial_rsc.geni_gpio_active =
 		pinctrl_lookup_state(dev_port->serial_rsc.geni_pinctrl,
@@ -3379,48 +3601,6 @@ static int msm_geni_serial_probe(struct platform_device *pdev)
 		pm_runtime_set_autosuspend_delay(&pdev->dev, 150);
 		pm_runtime_use_autosuspend(&pdev->dev);
 		pm_runtime_enable(&pdev->dev);
-		if (strcmp(gd_uart_name,pdev->name) == 0){
-                    msm_geni_serial_gdmcu_power_init(pdev);
-                    if ((gd_mcu_boot = of_get_named_gpio(pdev->dev.of_node, "boot-gpio", 0)) < 0){
-                        dev_err(&pdev->dev, "gd mcu get boot-gpio error!\n");
-                        goto exit_geni_serial_probe;
-                    }
-                    if ((gd_mcu_reset = of_get_named_gpio(pdev->dev.of_node, "reset-gpio", 0)) < 0){
-                        dev_err(&pdev->dev, "gd mcu get reset-gpio error!\n");
-                        goto exit_geni_serial_probe;
-                    }
-                    if ((gd_mcu_sync = of_get_named_gpio(pdev->dev.of_node, "sync-gpio", 0)) < 0){
-                        dev_err(&pdev->dev, "gd mcu get int-gpio error!\n");
-                        goto exit_geni_serial_probe;
-                    }
-                    if (gpio_is_valid(gd_mcu_boot)) {
-                        ret = gpio_request(gd_mcu_boot, "boot-gpio");
-                        if(ret < 0){
-                            dev_err(&pdev->dev, "gd mcu get boot-gpio request error!\n");
-                        }
-                        gpio_direction_output(gd_mcu_boot, 1);
-                        gpio_set_value(gd_mcu_boot, 1);
-                    }
-
-                    if (gpio_is_valid(gd_mcu_reset)) {
-                        ret = gpio_request(gd_mcu_reset, "reset-gpio");
-                        if(ret < 0){
-                                dev_err(&pdev->dev, "gd mcu get reset-gpio request error!\n");
-                                gpio_free(gd_mcu_reset);
-                        }
-                        gpio_direction_output(gd_mcu_reset, 0);
-                        gpio_set_value(gd_mcu_reset, 0);
-                    }
-                    if (gpio_is_valid(gd_mcu_sync)) {
-                        ret = gpio_request(gd_mcu_sync, "sync-gpio");
-                        if(ret < 0){
-                            dev_err(&pdev->dev, "gd mcu get sync-gpio request error!\n");
-                            gpio_free(gd_mcu_sync);
-                        }
-                        gpio_direction_output(gd_mcu_sync, 0);
-                        gpio_set_value(gd_mcu_sync, 0);
-                    }
-		}
 	}
 
 	if (IS_ENABLED(CONFIG_SERIAL_MSM_GENI_HALF_SAMPLING) &&
@@ -3454,7 +3634,9 @@ static int msm_geni_serial_remove(struct platform_device *pdev)
 	struct msm_geni_serial_port *port = platform_get_drvdata(pdev);
 	struct uart_driver *drv =
 			(struct uart_driver *)port->uport.private_data;
-        char   *gd_uart_name = "984000.qcom,qup_uart";
+    char   *gd_uart_name = "984000.qcom,qup_uart";
+	char   *inplay_uart_name = "888000.qcom,qup_uart";
+	uint32_t hw_version = get_hw_version();
 	wakeup_source_trash(&port->geni_wake);
 	uart_remove_one_port(drv, &port->uport);
 	if (port->rx_dma) {
@@ -3463,9 +3645,15 @@ static int msm_geni_serial_remove(struct platform_device *pdev)
 		port->rx_dma = (dma_addr_t)NULL;
 	}
 	if (strcmp(gd_uart_name,pdev->name) == 0){
-	    gpio_free(gd_mcu_boot);
-	    gpio_free(gd_mcu_reset);
-	    gpio_free(gd_mcu_sync);
+	    gpio_free(port->gd_mcu_boot);
+	    gpio_free(port->gd_mcu_reset);
+	    gpio_free(port->gd_mcu_sync);
+		regulator_put(port->gd_reg);
+	}
+	if ((strcmp(inplay_uart_name,pdev->name) == 0) && (hw_version >= INPLAY_HW_VERSION)){
+	    gpio_free(port->inplay_chip_en);
+	    gpio_free(port->inplay_pwr_ctr);
+		regulator_put(port->inplay_reg);
 	}
 	return 0;
 }
@@ -3605,15 +3793,15 @@ static int msm_geni_serial_sys_suspend_noirq(struct device *dev)
 		mutex_unlock(&tty_port->mutex);
 	}
 	if (strcmp(gd_uart_name,pdev->name) == 0){
-            ret = regulator_disable(reg);
+            ret = regulator_disable(port->gd_reg);
             if (ret) {
                 dev_err(uport->dev,"unable to disable gd mcu vdd\n");
             }else{
                 dev_info(uport->dev,"gd mcu power off\n");
             }
-            gpio_set_value(gd_mcu_boot, 0);
-            gpio_set_value(gd_mcu_reset, 0);
-            gpio_set_value(gd_mcu_sync, 0);
+            gpio_set_value(port->gd_mcu_boot, 0);
+            gpio_set_value(port->gd_mcu_reset, 0);
+            gpio_set_value(port->gd_mcu_sync, 0);
 	}
 	return 0;
 }
@@ -3632,10 +3820,10 @@ static int msm_geni_serial_sys_resume_noirq(struct device *dev)
 									uport);
 	}
 	if (strcmp(gd_uart_name,pdev->name) == 0){
-	     gpio_set_value(gd_mcu_boot, 1);
-            gpio_set_value(gd_mcu_reset, 0);
-            gpio_set_value(gd_mcu_sync, 0);
-            ret = regulator_enable(reg);
+	     gpio_set_value(port->gd_mcu_boot, 1);
+            gpio_set_value(port->gd_mcu_reset, 0);
+            gpio_set_value(port->gd_mcu_sync, 0);
+            ret = regulator_enable(port->gd_reg);
             if (ret) {
                 dev_err(uport->dev,"unable to enable gd mcu vdd\n");
             }else{

@@ -1,3 +1,8 @@
+#added by liubo@pico 20221128, add pico bridge
+
+export ENABLE_SUBDEVICE_HUB = y
+
+obj-$(CONFIG_SPECTRA_CAMERA) += pico_bridge/
 obj-$(CONFIG_SPECTRA_CAMERA) += cam_req_mgr/
 obj-$(CONFIG_SPECTRA_CAMERA) += cam_utils/
 obj-$(CONFIG_SPECTRA_CAMERA) += cam_core/
@@ -13,3 +18,7 @@ obj-$(CONFIG_SPECTRA_CAMERA) += cam_fd/
 obj-$(CONFIG_SPECTRA_CAMERA) += cam_lrme/
 obj-$(CONFIG_SPECTRA_CAMERA) += cam_cust/
 obj-$(CONFIG_SPECTRA_CAMERA) += pico_utils/
+
+ifeq ($(ENABLE_SUBDEVICE_HUB), y)
+	KBUILD_CFLAGS += -DENABLE_SUBDEVICE_HUB
+endif

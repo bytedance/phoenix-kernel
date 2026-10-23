@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2019, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <asm/cacheflush.h>
@@ -8,6 +11,11 @@
 #include <linux/of.h>
 #include <linux/scatterlist.h>
 #include <linux/swap.h>
+
+#ifdef CONFIG_GRAPHIC_SWAP
+#include <linux/kgsl_swap.h>
+#include <linux/page-flags.h> 
+#endif
 
 #include "kgsl_device.h"
 #include "kgsl_pool.h"
@@ -77,6 +85,15 @@ _kgsl_pool_zero_page(struct page *p, unsigned int pool_order)
 static void
 _kgsl_pool_add_page(struct kgsl_page_pool *pool, struct page *p)
 {
+	/*
+	 * Sanity check to make sure we don't re-pool a page that
+	 * somebody else has a reference to.
+	 */
+	if (WARN_ON_ONCE(unlikely(page_count(p) > 1))) {
+		__free_pages(p, pool->pool_order);
+		return;
+	}
+
 	_kgsl_pool_zero_page(p, pool->pool_order);
 
 	spin_lock(&pool->list_lock);
@@ -431,6 +448,12 @@ void kgsl_pool_free_page(struct page *page)
 	if (page == NULL)
 		return;
 
+#ifdef CONFIG_GRAPHIC_SWAP
+	if (PageWriteback(page)) {
+		BUG();
+		return;
+	}
+#endif
 	page_order = compound_order(page);
 
 	mod_node_page_state(page_pgdat(page), NR_UNRECLAIMABLE_PAGES,

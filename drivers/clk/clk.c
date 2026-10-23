@@ -8,6 +8,9 @@
  * published by the Free Software Foundation.
  *
  * Standard functionality for the common clock API.  See Documentation/driver-api/clk.rst
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/clk.h>
@@ -28,11 +31,12 @@
 #include <linux/of_platform.h>
 #include <linux/pm_opp.h>
 #include <linux/regulator/consumer.h>
+#include <linux/rtmutex.h>
 
 #include "clk.h"
 
 static DEFINE_SPINLOCK(enable_lock);
-static DEFINE_MUTEX(prepare_lock);
+static DEFINE_RT_MUTEX(prepare_lock);
 
 static struct task_struct *prepare_owner;
 static struct task_struct *enable_owner;
@@ -145,12 +149,12 @@ static void clk_pm_runtime_put(struct clk_core *core)
 /***           locking             ***/
 static void clk_prepare_lock(void)
 {
-	if (!mutex_trylock(&prepare_lock)) {
+	if (!rt_mutex_trylock(&prepare_lock)) {
 		if (prepare_owner == current) {
 			prepare_refcnt++;
 			return;
 		}
-		mutex_lock(&prepare_lock);
+		rt_mutex_lock(&prepare_lock);
 	}
 	WARN_ON_ONCE(prepare_owner != NULL);
 	WARN_ON_ONCE(prepare_refcnt != 0);
@@ -166,7 +170,7 @@ static void clk_prepare_unlock(void)
 	if (--prepare_refcnt)
 		return;
 	prepare_owner = NULL;
-	mutex_unlock(&prepare_lock);
+	rt_mutex_unlock(&prepare_lock);
 }
 
 static unsigned long clk_enable_lock(void)

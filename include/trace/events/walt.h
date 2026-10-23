@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2017-2019, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifdef CONFIG_SCHED_WALT
@@ -458,9 +461,15 @@ TRACE_EVENT(sched_load_balance_skip_tasks,
 	TP_STRUCT__entry(
 		__field(int,		scpu)
 		__field(unsigned long,	src_util_cum)
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+		__field(unsigned long,  src_util_cum_cpusetpromotion)
+#endif
 		__field(int,		grp_type)
 		__field(int,		dcpu)
 		__field(unsigned long,	dst_util_cum)
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+		__field(unsigned long,	dst_util_cum_cpusetpromotion)
+#endif
 		__field(int,		pid)
 		__field(unsigned long,	affinity)
 		__field(unsigned long,	task_util)
@@ -471,19 +480,33 @@ TRACE_EVENT(sched_load_balance_skip_tasks,
 		__entry->scpu		= scpu;
 		__entry->src_util_cum	=
 					cpu_rq(scpu)->cum_window_demand_scaled;
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+		__entry->src_util_cum_cpusetpromotion	=
+					cpu_rq(scpu)->cum_window_demand_scaled_cpusetpromotion;
+#endif
 		__entry->grp_type	= grp_type;
 		__entry->dcpu		= dcpu;
 		__entry->dst_util_cum	=
 					cpu_rq(dcpu)->cum_window_demand_scaled;
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+		__entry->dst_util_cum_cpusetpromotion	=
+					cpu_rq(dcpu)->cum_window_demand_scaled_cpusetpromotion;
+#endif
 		__entry->pid		= pid;
 		__entry->affinity	= affinity;
 		__entry->task_util	= task_util;
 		__entry->h_load		= h_load;
 	),
 
+#ifndef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
 	TP_printk("source_cpu=%d util_cum=%lu group_type=%d dest_cpu=%d util_cum=%lu pid=%d affinity=%#lx task_util=%lu task_h_load=%lu",
 		__entry->scpu, __entry->src_util_cum, __entry->grp_type,
 		__entry->dcpu, __entry->dst_util_cum, __entry->pid,
+#else
+	TP_printk("source_cpu=%d util_cum=%lu util_cum_cpusetpromotion=%lu group_type=%d dest_cpu=%d util_cum=%lu util_cum_cpusetpromotion=%lu pid=%d affinity=%#lx task_util=%lu task_h_load=%lu",
+		__entry->scpu, __entry->src_util_cum, __entry->src_util_cum_cpusetpromotion, __entry->grp_type,
+		__entry->dcpu, __entry->dst_util_cum, __entry->dst_util_cum_cpusetpromotion, __entry->pid,
+#endif
 		__entry->affinity, __entry->task_util, __entry->h_load)
 );
 

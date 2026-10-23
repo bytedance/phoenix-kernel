@@ -146,7 +146,9 @@ config TRACING
 config GENERIC_TRACER
 	bool
 	select TRACING
-
+config PICO_RTT
+        bool
+        default y
 #
 # Minimum requirements an architecture has to meet for us to
 # be able to offer generic tracing facilities:

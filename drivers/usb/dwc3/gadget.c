@@ -6,6 +6,9 @@
  *
  * Authors: Felipe Balbi <balbi@ti.com>,
  *	    Sebastian Andrzej Siewior <bigeasy@linutronix.de>
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/kernel.h>
@@ -472,7 +475,7 @@ int dwc3_send_gadget_ep_cmd(struct dwc3_ep *dep, unsigned cmd,
 		ret = -ETIMEDOUT;
 		dev_err(dwc->dev, "%s command timeout for %s\n",
 			dwc3_gadget_ep_cmd_string(cmd), dep->name);
-		if (!(cmd & DWC3_DEPCMD_ENDTRANSFER)) {
+		if (DWC3_DEPCMD_CMD(cmd) != DWC3_DEPCMD_ENDTRANSFER) {
 			dwc->ep_cmd_timeout_cnt++;
 			dwc3_notify_event(dwc,
 				DWC3_CONTROLLER_RESTART_USB_SESSION, 0);
@@ -2308,7 +2311,8 @@ static int dwc3_gadget_pullup(struct usb_gadget *g, int is_on)
 	disable_irq(dwc->irq);
 
 	/* prevent pending bh to run later */
-	flush_work(&dwc->bh_work);
+	//flush_work(&dwc->bh_work);
+	kthread_flush_worker(&dwc->worker);
 
 	if (is_on)
 		dwc3_device_core_soft_reset(dwc);
@@ -2439,7 +2443,8 @@ static int dwc3_gadget_vbus_session(struct usb_gadget *_gadget, int is_active)
 
 	disable_irq(dwc->irq);
 
-	flush_work(&dwc->bh_work);
+	//flush_work(&dwc->bh_work);
+	kthread_flush_worker(&dwc->worker);
 
 	spin_lock_irqsave(&dwc->lock, flags);
 
@@ -2613,7 +2618,8 @@ static int dwc3_gadget_stop(struct usb_gadget *g)
 	spin_unlock_irqrestore(&dwc->lock, flags);
 
 	dbg_event(0xFF, "fwq_started", 0);
-	flush_workqueue(dwc->dwc_wq);
+	//flush_workqueue(dwc->dwc_wq);
+	kthread_flush_worker(&dwc->worker);
 	dbg_event(0xFF, "fwq_completed", 0);
 
 	return 0;
@@ -3901,6 +3907,15 @@ void dwc3_bh_work(struct work_struct *w)
 	pm_runtime_put(dwc->dev);
 }
 
+void dwc3_bh_kwork(struct kthread_work *w)
+{
+	struct dwc3 *dwc = container_of(w, struct dwc3, bh_kwork);
+
+	pm_runtime_get_sync(dwc->dev);
+	dwc3_thread_interrupt(dwc->irq, dwc->ev_buf);
+	pm_runtime_put(dwc->dev);
+}
+
 static irqreturn_t dwc3_thread_interrupt(int irq, void *_evt)
 {
 	struct dwc3_event_buffer *evt = _evt;
@@ -4001,7 +4016,11 @@ irqreturn_t dwc3_interrupt(int irq, void *_dwc)
 		ret = status;
 
 	if (ret == IRQ_WAKE_THREAD)
-		queue_work(dwc->dwc_wq, &dwc->bh_work);
+	{
+		// use worker thread to run as RT thread
+		// queue_work(dwc->dwc_wq, &dwc->bh_work);
+		kthread_queue_work(&dwc->worker, &dwc->bh_kwork);
+	}
 
 	return IRQ_HANDLED;
 }

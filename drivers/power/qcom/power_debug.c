@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (c) 2022, Pico Immersive Pte. Ltd ("Pico"). All rights reserved.
- *
  * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
+ * it under the terms of the GNU General Public License version 2, as
+ * published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or
+ * its affiliates on 2022/10/15
  */
 
 #include <linux/slab.h>
@@ -119,6 +120,7 @@ struct dump_desc {
 	size_t item_size;
 	size_t item_count;
 	void *sleep_data;
+	struct mutex lock;
 };
 
 static const struct reg_property pm8150_reg_gpio_table[] = {
@@ -846,7 +848,7 @@ static struct file_operations current_fops = {
 	.open = current_open,
 	.read = seq_read,
 	.llseek = seq_lseek,
-	.release = seq_release,
+	.release = single_release,
 };
 
 
@@ -858,16 +860,16 @@ static int dump_sleep(struct seq_file *m,void *unused)
 	pr_debug("%s dump_sleep,sleep_saved=%d, sleep_data=%p\n",__func__,sleep_saved,
 			dump_device->sleep_data);
 
+	mutex_lock(&dump_device->lock);
 	if (sleep_saved && dump_device->sleep_data)
 	{
 		data = dump_device->sleep_data;
 		dump_device->show(m,data,dump_device->item_count);
-		return 0;
-	}else
-	{
+	} else {
 		seq_printf(m,"not recorded\n");
-		return 0;
 	}
+	mutex_unlock(&dump_device->lock);
+	return 0;
 }
 
 
@@ -886,7 +888,7 @@ static const struct file_operations sleep_fops = {
 	.open = sleep_open,
 	.read = seq_read,
 	.llseek = seq_lseek,
-	.release = seq_release,
+	.release = single_release,
 };
 
 #ifdef USE_DEBUGFS
@@ -938,15 +940,21 @@ static int enable_set(void *data,u64 val)
 		struct dump_desc *dump_device = &dump_devices[i];
 		if (val)
 		{
-			if (dump_device->sleep_data)
+			mutex_lock(&dump_device->lock);
+			if (dump_device->sleep_data) {
+				mutex_unlock(&dump_device->lock);
 				continue;
+			}
 			dump_device->sleep_data = kcalloc(dump_device->item_count,
 					dump_device->item_size,GFP_KERNEL);
+			mutex_unlock(&dump_device->lock);
 			if (!dump_device->sleep_data)
 				return -ENOMEM;
 		}else {
+			mutex_lock(&dump_device->lock);
 			kfree(dump_device->sleep_data);
 			dump_device->sleep_data = NULL;
+			mutex_unlock(&dump_device->lock);
 		}
 	}
 
@@ -1051,6 +1059,7 @@ static int __init power_debug_init(void)
 #else
 		ret = populate(power_debug_proc_entry,dump_device->name,dump_device);
 #endif
+		mutex_init(&dump_device->lock);
 		if (ret)
 			goto fail;
 	}
@@ -1076,10 +1085,13 @@ void power_debug_collapse(void)
 		pr_debug("%s save sleep state\n", __func__);
 		for (i = 0; i < DUMP_DEV_NUM; i++) {
 			struct dump_desc *dump_device = &dump_devices[i];
+			mutex_lock(&dump_device->lock);
 			if (dump_device->sleep_data)
 				dump_device->store(dump_device->dev,
 				dump_device->sleep_data,
 				dump_device->item_count);
+
+			mutex_unlock(&dump_device->lock);
 		}
 		sleep_saved = true;
 	}

@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2002,2007-2019, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #ifndef __ADRENO_DRAWCTXT_H
 #define __ADRENO_DRAWCTXT_H
@@ -15,7 +18,17 @@ struct adreno_context_type {
 };
 
 #define ADRENO_CONTEXT_DRAWQUEUE_SIZE 128
-#define SUBMIT_RETIRE_TICKS_SIZE 7
+#define SUBMIT_RETIRE_TICKS_SIZE 8
+#define FRAME_FLOW_SIZE SUBMIT_RETIRE_TICKS_SIZE
+
+enum frame_desc {
+	FRAME_TS,
+	FRAME_QUEUE,
+	FRAME_SUMBIT,
+	FRAME_CONSUME,
+	FRAME_RETIRE,
+	DESC_CNT,
+};
 
 struct kgsl_device;
 struct adreno_device;
@@ -25,7 +38,8 @@ struct kgsl_device_private;
  * struct adreno_context - Adreno GPU draw context
  * @timestamp: Last issued context-specific timestamp
  * @internal_timestamp: Global timestamp of the last issued command
- *			NOTE: guarded by device->mutex, not drawctxt->mutex!
+ *			NOTE: guarded by device->lock, not drawctxt->mutex!
+ * @internal_rb: for recording original RB of drawctxt
  * @type: Context type (GL, CL, RS)
  * @mutex: Mutex to protect the drawqueue
  * @drawqueue: Queue of drawobjs waiting to be dispatched for this
@@ -53,6 +67,7 @@ struct adreno_context {
 	struct kgsl_context base;
 	unsigned int timestamp;
 	unsigned int internal_timestamp;
+	struct adreno_ringbuffer *internal_rb;
 	unsigned int type;
 	spinlock_t lock;
 
@@ -77,6 +92,11 @@ struct adreno_context {
 
 	struct list_head active_node;
 	unsigned long active_time;
+
+	struct list_head node;
+	uint64_t ticks_render;
+	uint64_t ticks_render_fact;
+	bool used_gpu;
 };
 
 /* Flag definitions for flag field in adreno_context */
@@ -104,6 +124,10 @@ enum adreno_context_priv {
 	ADRENO_CONTEXT_FENCE_LOG,
 };
 
+void update_frame_flow_cache(struct kgsl_drawobj_cmd *cmdobj,
+			     int ticks_index,
+			     uint64_t start, uint64_t end);
+
 struct kgsl_context *adreno_drawctxt_create(
 			struct kgsl_device_private *dev_priv,
 			uint32_t *flags);
@@ -129,6 +153,8 @@ void adreno_drawctxt_invalidate(struct kgsl_device *device,
 
 void adreno_drawctxt_dump(struct kgsl_device *device,
 		struct kgsl_context *context);
+
+int get_frame_flow(uint64_t (*data)[DESC_CNT], int len);
 
 static struct adreno_context_type ctxt_type_table[] = {KGSL_CONTEXT_TYPES};
 

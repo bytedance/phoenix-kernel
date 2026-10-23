@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2010-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/msm-bus.h>
@@ -23,7 +26,7 @@
 #define KGSL_PWRFLAGS_IRQ_ON   3
 #define KGSL_PWRFLAGS_NAP_OFF  5
 
-#define UPDATE_BUSY_VAL		1000000
+#define UPDATE_BUSY_VAL		10000
 
 /* Number of jiffies for a full thermal cycle */
 #define TH_HZ			(HZ/5)
@@ -755,7 +758,7 @@ static ssize_t thermal_pwrlevel_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	if (level > pwr->num_pwrlevels - 2)
 		level = pwr->num_pwrlevels - 2;
@@ -764,7 +767,7 @@ static ssize_t thermal_pwrlevel_store(struct device *dev,
 
 	/* Update the current level using the new limit */
 	kgsl_pwrctrl_pwrlevel_change(device, pwr->active_pwrlevel);
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return count;
 }
@@ -792,17 +795,17 @@ static ssize_t max_pwrlevel_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	/* You can't set a maximum power level lower than the minimum */
 	if (level > pwr->min_pwrlevel)
 		level = pwr->min_pwrlevel;
 
 	pwr->max_pwrlevel = level;
-
+	printk(KERN_DEBUG "%s, pid: %d, comm: %s, level: %d\n", __func__, current->tgid, current->comm, level);
 	/* Update the current level using the new limit */
 	kgsl_pwrctrl_pwrlevel_change(device, pwr->active_pwrlevel);
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return count;
 }
@@ -822,7 +825,7 @@ static void kgsl_pwrctrl_min_pwrlevel_set(struct kgsl_device *device,
 {
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	if (level > pwr->num_pwrlevels - 2)
 		level = pwr->num_pwrlevels - 2;
 
@@ -835,7 +838,7 @@ static void kgsl_pwrctrl_min_pwrlevel_set(struct kgsl_device *device,
 	/* Update the current level using the new limit */
 	kgsl_pwrctrl_pwrlevel_change(device, pwr->active_pwrlevel);
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 }
 
 static ssize_t min_pwrlevel_store(struct device *dev,
@@ -850,6 +853,7 @@ static ssize_t min_pwrlevel_store(struct device *dev,
 	if (ret)
 		return ret;
 
+	printk(KERN_DEBUG "%s, pid: %d, comm: %s, level: %d\n", __func__, current->tgid, current->comm, level);
 	kgsl_pwrctrl_min_pwrlevel_set(device, level);
 
 	return count;
@@ -895,7 +899,7 @@ static void kgsl_pwrctrl_max_clock_set(struct kgsl_device *device, int val)
 
 	pwr = &device->pwrctrl;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	level = _get_nearest_pwrlevel(pwr, val);
 	/* If the requested power level is not supported by hw, try cycling */
 	if (level < 0) {
@@ -924,7 +928,7 @@ static void kgsl_pwrctrl_max_clock_set(struct kgsl_device *device, int val)
 		pwr->thermal_cycle = CYCLE_DISABLE;
 		del_timer_sync(&pwr->thermal_timer);
 	}
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	if (pwr->sysfs_pwr_limit)
 		kgsl_pwr_limits_set_freq(pwr->sysfs_pwr_limit,
@@ -932,7 +936,7 @@ static void kgsl_pwrctrl_max_clock_set(struct kgsl_device *device, int val)
 	return;
 
 err:
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 }
 
 static ssize_t max_gpuclk_store(struct device *dev,
@@ -996,12 +1000,12 @@ static ssize_t gpuclk_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	level = _get_nearest_pwrlevel(pwr, val);
 	if (level >= 0)
 		kgsl_pwrctrl_pwrlevel_change(device, (unsigned int) level);
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 	return count;
 }
 
@@ -1036,12 +1040,12 @@ static ssize_t __timer_store(struct device *dev, struct device_attribute *attr,
 	if (val > jiffies_to_usecs(MAX_JIFFY_OFFSET))
 		return -EINVAL;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	/* Let the timeout be requested in ms, but convert to jiffies. */
 	if (timer == KGSL_PWR_IDLE_TIMER)
 		device->pwrctrl.interval_timeout = msecs_to_jiffies(val);
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return count;
 }
@@ -1075,9 +1079,9 @@ static ssize_t pmqos_active_latency_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	device->pwrctrl.pm_qos_active_latency = val;
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return count;
 }
@@ -1108,6 +1112,15 @@ static ssize_t gpubusy_show(struct device *dev,
 	return ret;
 }
 
+int kgsl_tap_result_show(struct kgsl_device *device, char *buf);
+static ssize_t gputap_show(struct device *dev,
+			    struct device_attribute *attr, char *buf)
+{
+	struct kgsl_device *device = dev_get_drvdata(dev);
+
+	return kgsl_tap_result_show(device, buf);
+}
+
 static ssize_t gpu_available_frequencies_show(struct device *dev,
 					struct device_attribute *attr,
 					char *buf)
@@ -1135,9 +1148,9 @@ static ssize_t gpu_clock_stats_show(struct device *dev,
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
 	int index, num_chars = 0;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	kgsl_pwrscale_update_stats(device);
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 	for (index = 0; index < pwr->num_pwrlevels - 1; index++)
 		num_chars += scnprintf(buf + num_chars, PAGE_SIZE - num_chars,
 			"%llu ", pwr->clock_times[index]);
@@ -1202,9 +1215,9 @@ static ssize_t __force_on_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	__force_on(device, flag, val);
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return count;
 }
@@ -1283,9 +1296,9 @@ static ssize_t bus_split_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	device->pwrctrl.bus_control = val ? true : false;
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return count;
 }
@@ -1316,12 +1329,12 @@ static ssize_t default_pwrlevel_store(struct device *dev,
 	if (level > pwr->num_pwrlevels - 2)
 		goto done;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	pwr->default_pwrlevel = level;
 	pwrscale->gpu_profile.profile.initial_freq
 			= pwr->pwrlevels[level].gpu_freq;
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 done:
 	return count;
 }
@@ -1339,12 +1352,12 @@ static ssize_t popp_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	if (val)
 		set_bit(POPP_ON, &device->pwrscale.popp_state);
 	else
 		clear_bit(POPP_ON, &device->pwrscale.popp_state);
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return count;
 }
@@ -1519,14 +1532,14 @@ static ssize_t pwrscale_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	if (enable)
 		kgsl_pwrscale_enable(device);
 	else
 		kgsl_pwrscale_disable(device, false);
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return count;
 }
@@ -1572,7 +1585,7 @@ static ssize_t overclock_mode_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	device->gpu_overclock_mode = mode;
 
 	if (device->gpu_overclock_mode == true)
@@ -1582,7 +1595,7 @@ static ssize_t overclock_mode_store(struct device *dev,
 
 	/* Update the current level using the new limit */
 	kgsl_pwrctrl_pwrlevel_change(device, pwr->active_pwrlevel);
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return count;
 }
@@ -1602,6 +1615,7 @@ static DEVICE_ATTR_RW(gpuclk);
 static DEVICE_ATTR_RW(max_gpuclk);
 static DEVICE_ATTR_RW(idle_timer);
 static DEVICE_ATTR_RO(gpubusy);
+static DEVICE_ATTR_RO(gputap);
 static DEVICE_ATTR_RO(gpu_available_frequencies);
 static DEVICE_ATTR_RO(gpu_clock_stats);
 static DEVICE_ATTR_RW(max_pwrlevel);
@@ -1635,6 +1649,7 @@ static const struct attribute *pwrctrl_attr_list[] = {
 	&dev_attr_max_gpuclk.attr,
 	&dev_attr_idle_timer.attr,
 	&dev_attr_gpubusy.attr,
+	&dev_attr_gputap.attr,
 	&dev_attr_gpu_available_frequencies.attr,
 	&dev_attr_gpu_clock_stats.attr,
 	&dev_attr_max_pwrlevel.attr,
@@ -1711,23 +1726,38 @@ void kgsl_pwrctrl_uninit_sysfs(struct kgsl_device *device)
  * Track the amount of time the gpu is on vs the total system time.
  * Regularly update the percentage of busy time displayed by sysfs.
  */
-void kgsl_pwrctrl_busy_time(struct kgsl_device *device, u64 time, u64 busy)
+void kgsl_pwrctrl_busy_time(struct kgsl_device *device, struct devfreq_dev_status *stat)
 {
-	struct kgsl_clk_stats *stats = &device->pwrctrl.clk_stats;
+	struct kgsl_clk_stats *kgsl_stats = &device->pwrctrl.clk_stats;
+	u64 busy;
+	static u64 load_busy;
 
-	stats->total += time;
-	stats->busy += busy;
+	/* accu gpu usage */
+	kgsl_stats->total += stat->total_time;
+	kgsl_stats->busy += stat->busy_time;
 
-	if (stats->total < UPDATE_BUSY_VAL)
+	/* update cur freq */
+	kgsl_stats->cur_freq = stat->current_frequency;
+	/* accu gpu load */
+	busy = (u64)stat->busy_time * kgsl_stats->cur_freq;
+	do_div(busy, device->pwrscale.freq_table[0]);
+	load_busy += busy;
+
+	if (kgsl_stats->total < UPDATE_BUSY_VAL)
 		return;
 
-	/* Update the output regularly and reset the counters. */
-	stats->total_old = stats->total;
-	stats->busy_old = stats->busy;
-	stats->total = 0;
-	stats->busy = 0;
+	/* update busy and load percent per second */
+	kgsl_stats->busy_percent = kgsl_stats->busy * 100 / kgsl_stats->total;
+	kgsl_stats->load_percent = load_busy * 100 / kgsl_stats->total;
 
-	trace_kgsl_gpubusy(device, stats->busy_old, stats->total_old);
+	/* update the output regularly and reset the counters */
+	kgsl_stats->total_old = kgsl_stats->total;
+	kgsl_stats->busy_old = kgsl_stats->busy;
+	kgsl_stats->total = 0;
+	kgsl_stats->busy = 0;
+	load_busy = 0;
+
+	trace_kgsl_gpubusy(device, kgsl_stats->busy_old, kgsl_stats->total_old);
 }
 EXPORT_SYMBOL(kgsl_pwrctrl_busy_time);
 
@@ -1985,7 +2015,7 @@ static void kgsl_thermal_cycle(struct work_struct *work)
 	if (device == NULL)
 		return;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	if (pwr->thermal_cycle == CYCLE_ACTIVE) {
 		if (pwr->thermal_highlow)
 			kgsl_pwrctrl_pwrlevel_change(device,
@@ -1994,7 +2024,7 @@ static void kgsl_thermal_cycle(struct work_struct *work)
 			kgsl_pwrctrl_pwrlevel_change(device,
 					pwr->thermal_pwrlevel + 1);
 	}
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 }
 
 static void kgsl_thermal_timer(struct timer_list *t)
@@ -2549,7 +2579,7 @@ void kgsl_idle_check(struct work_struct *work)
 	int ret = 0;
 	unsigned int requested_state;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	requested_state = device->requested_state;
 
@@ -2596,7 +2626,7 @@ done:
 					device->pwrctrl.interval_timeout);
 	}
 	kgsl_pwrscale_update(device);
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 }
 EXPORT_SYMBOL(kgsl_idle_check);
 
@@ -2632,7 +2662,7 @@ static bool kgsl_pwrctrl_isenabled(struct kgsl_device *device)
 void kgsl_pre_hwaccess(struct kgsl_device *device)
 {
 	/* In order to touch a register you must hold the device mutex */
-	WARN_ON(!mutex_is_locked(&device->mutex));
+	WARN_ON(!rt_mutex_is_locked(&device->lock));
 
 	/*
 	 * A register access without device power will cause a fatal timeout.
@@ -3149,14 +3179,14 @@ int kgsl_active_count_get(struct kgsl_device *device)
 {
 	int ret = 0;
 
-	if (WARN_ON(!mutex_is_locked(&device->mutex)))
+	if (WARN_ON(!rt_mutex_is_locked(&device->lock)))
 		return -EINVAL;
 
 	if ((atomic_read(&device->active_cnt) == 0) &&
 		(device->state != KGSL_STATE_ACTIVE)) {
-		mutex_unlock(&device->mutex);
+		rt_mutex_unlock(&device->lock);
 		wait_for_completion(&device->hwaccess_gate);
-		mutex_lock(&device->mutex);
+		rt_mutex_lock(&device->lock);
 		device->pwrctrl.superfast = true;
 		ret = kgsl_pwrctrl_change_state(device, KGSL_STATE_ACTIVE);
 	}
@@ -3180,7 +3210,7 @@ EXPORT_SYMBOL(kgsl_active_count_get);
  */
 void kgsl_active_count_put(struct kgsl_device *device)
 {
-	if (WARN_ON(!mutex_is_locked(&device->mutex)))
+	if (WARN_ON(!rt_mutex_is_locked(&device->lock)))
 		return;
 
 	if (WARN(atomic_read(&device->active_cnt) == 0,
@@ -3228,16 +3258,16 @@ int kgsl_active_count_wait(struct kgsl_device *device, int count)
 	int result = 0;
 	long wait_jiffies = HZ;
 
-	if (WARN_ON(!mutex_is_locked(&device->mutex)))
+	if (WARN_ON(!rt_mutex_is_locked(&device->lock)))
 		return -EINVAL;
 
 	while (atomic_read(&device->active_cnt) > count) {
 		long ret;
 
-		mutex_unlock(&device->mutex);
+		rt_mutex_unlock(&device->lock);
 		ret = wait_event_timeout(device->active_cnt_wq,
 			_check_active_count(device, count), wait_jiffies);
-		mutex_lock(&device->mutex);
+		rt_mutex_lock(&device->lock);
 		result = ret == 0 ? -ETIMEDOUT : 0;
 		if (!result)
 			wait_jiffies = ret;
@@ -3289,10 +3319,10 @@ static void _update_limits(struct kgsl_pwr_limit *limit, unsigned int reason,
 done:
 	spin_unlock(&pwr->limits_lock);
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	pwr->thermal_pwrlevel = max_level;
 	kgsl_pwrctrl_pwrlevel_change(device, pwr->active_pwrlevel);
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 }
 
 /**
@@ -3398,9 +3428,9 @@ unsigned int kgsl_pwr_limits_get_freq(u32 id)
 	if (IS_ERR_OR_NULL(device))
 		return 0;
 	pwr = &device->pwrctrl;
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	freq = pwr->pwrlevels[pwr->thermal_pwrlevel].gpu_freq;
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return freq;
 }

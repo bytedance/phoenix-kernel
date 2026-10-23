@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2016-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef __WALT_H
@@ -114,14 +117,33 @@ fixup_cumulative_runnable_avg(struct walt_sched_stats *stats,
 	BUG_ON((s64)stats->pred_demands_sum_scaled < 0);
 }
 
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+static inline void
+fixup_cumulative_runnable_avg_cpusetpromotion(struct walt_sched_stats *stats,
+				s64 demand_scaled_delta)
+{
+	if (sched_disable_window_stats)
+		return;
+
+	stats->cumulative_runnable_avg_scaled_cpusetpromotion += demand_scaled_delta;
+	BUG_ON((s64)stats->cumulative_runnable_avg_scaled_cpusetpromotion < 0);
+}
+#endif
+
 static inline void
 walt_inc_cumulative_runnable_avg(struct rq *rq, struct task_struct *p)
 {
 	if (sched_disable_window_stats)
 		return;
-
 	fixup_cumulative_runnable_avg(&rq->walt_stats, p->ravg.demand_scaled,
 				      p->ravg.pred_demand_scaled);
+
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	if (unlikely(p->se.soft_migrate))
+	{
+		fixup_cumulative_runnable_avg_cpusetpromotion(&rq->walt_stats, p->ravg.demand_scaled);
+	}
+#endif
 
 	/*
 	 * Add a task's contribution to the cumulative window demand when
@@ -131,7 +153,16 @@ walt_inc_cumulative_runnable_avg(struct rq *rq, struct task_struct *p)
 	 * (2) task is waking for the first time in this window.
 	 */
 	if (p->on_rq || (p->last_sleep_ts < rq->window_start))
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	{
 		walt_fixup_cum_window_demand(rq, p->ravg.demand_scaled);
+		if (unlikely(p->se.soft_migrate)) {
+			walt_fixup_cum_window_demand_cpusetpromotion(rq, p->ravg.demand_scaled);
+		}
+	}
+#else
+		walt_fixup_cum_window_demand(rq, p->ravg.demand_scaled);
+#endif
 }
 
 static inline void
@@ -139,18 +170,31 @@ walt_dec_cumulative_runnable_avg(struct rq *rq, struct task_struct *p)
 {
 	if (sched_disable_window_stats)
 		return;
-
 	fixup_cumulative_runnable_avg(&rq->walt_stats,
 				      -(s64)p->ravg.demand_scaled,
 				      -(s64)p->ravg.pred_demand_scaled);
-
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	if (unlikely(p->se.soft_migrate)) {
+		fixup_cumulative_runnable_avg_cpusetpromotion(&rq->walt_stats,
+				      -(s64)p->ravg.demand_scaled);
+	}
+#endif
 	/*
 	 * on_rq will be 1 for sleeping tasks. So check if the task
 	 * is migrating or dequeuing in RUNNING state to change the
 	 * prio/cgroup/class.
 	 */
 	if (task_on_rq_migrating(p) || p->state == TASK_RUNNING)
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	{
 		walt_fixup_cum_window_demand(rq, -(s64)p->ravg.demand_scaled);
+		if (unlikely(p->se.soft_migrate)) {
+			walt_fixup_cum_window_demand_cpusetpromotion(rq, -(s64)p->ravg.demand_scaled);
+		}
+	}
+#else
+		walt_fixup_cum_window_demand(rq, -(s64)p->ravg.demand_scaled);
+#endif
 }
 
 extern void fixup_walt_sched_stats_common(struct rq *rq, struct task_struct *p,
@@ -405,6 +449,9 @@ static inline void walt_rq_dump(int cpu)
 	SCHED_PRINT(rq->nt_curr_runnable_sum);
 	SCHED_PRINT(rq->nt_prev_runnable_sum);
 	SCHED_PRINT(rq->cum_window_demand_scaled);
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	SCHED_PRINT(rq->cum_window_demand_scaled_cpusetpromotion);
+#endif
 	SCHED_PRINT(rq->task_exec_scale);
 	SCHED_PRINT(rq->grp_time.curr_runnable_sum);
 	SCHED_PRINT(rq->grp_time.prev_runnable_sum);

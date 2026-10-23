@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2011-2019, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/debugfs.h>
@@ -17,14 +20,6 @@
 static struct kmem_cache *events_cache;
 static struct dentry *events_dentry;
 
-static inline void signal_event(struct kgsl_device *device,
-		struct kgsl_event *event, int result)
-{
-	list_del(&event->node);
-	event->result = result;
-	queue_work(device->events_wq, &event->work);
-}
-
 /**
  * _kgsl_event_worker() - Work handler for processing GPU event callbacks
  * @work: Pointer to the work_struct for the event
@@ -36,18 +31,27 @@ static void _kgsl_event_worker(struct work_struct *work)
 {
 	struct kgsl_event *event = container_of(work, struct kgsl_event, work);
 	int id = KGSL_CONTEXT_ID(event->context);
-	struct sched_attr sched_attr;
-	memset(&sched_attr, 0, sizeof(struct sched_attr));
 
 	trace_kgsl_fire_event(id, event->timestamp, event->result,
 		jiffies - event->created, event->func);
 
-	sched_save_priority_and_promote(&sched_attr);
+	/* Invoke the callback set in kgsl_add_event */
 	event->func(event->device, event->group, event->priv, event->result);
-	sched_restore_priority(&sched_attr);
 
 	kgsl_context_put(event->context);
 	kmem_cache_free(events_cache, event);
+}
+
+static inline void signal_event(struct kgsl_device *device,
+				struct kgsl_event *event, int result)
+{
+	list_del(&event->node);
+	event->result = result;
+
+	if (event->sync)
+		_kgsl_event_worker(&event->work);
+	else
+		queue_work(device->events_wq, &event->work);
 }
 
 /* return true if the group needs to be processed */
@@ -237,7 +241,7 @@ bool kgsl_event_pending(struct kgsl_device *device,
  * @priv: Private data to send to the callback function
  */
 int kgsl_add_event(struct kgsl_device *device, struct kgsl_event_group *group,
-		unsigned int timestamp, kgsl_event_func func, void *priv)
+		unsigned int timestamp, kgsl_event_func func, void *priv, bool sync)
 {
 	unsigned int queued;
 	struct kgsl_context *context = group->context;
@@ -277,6 +281,7 @@ int kgsl_add_event(struct kgsl_device *device, struct kgsl_event_group *group,
 	event->func = func;
 	event->created = jiffies;
 	event->group = group;
+	event->sync = sync;
 
 	INIT_WORK(&event->work, _kgsl_event_worker);
 
@@ -378,10 +383,21 @@ static void events_debugfs_print_group(struct seq_file *s,
 {
 	struct kgsl_event *event;
 	unsigned int retired;
+#ifdef CONFIG_GRAPHIC_SWAP
+	pid_t pid = 0;
+#endif
 
 	spin_lock(&group->lock);
 
+#ifdef CONFIG_GRAPHIC_SWAP
+    if (group && group->context && group->context->proc_priv) {
+        pid = pid_nr(group->context->proc_priv->pid);
+    }
+
+	seq_printf(s, "%s: last=%d, pid=%d\n", group->name, group->processed, pid);
+#else
 	seq_printf(s, "%s: last=%d\n", group->name, group->processed);
+#endif
 
 	list_for_each_entry(event, &group->events, node) {
 

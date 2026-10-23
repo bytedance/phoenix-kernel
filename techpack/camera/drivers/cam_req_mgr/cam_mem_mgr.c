@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/module.h>
@@ -11,6 +14,13 @@
 #include <linux/ion_kernel.h>
 #include <linux/dma-buf.h>
 #include <linux/debugfs.h>
+
+#ifdef __CAMERA_EDITOR__
+/*liubo@pico camera, 20230109 changed for release resource when process crashed*/
+#include <linux/fdtable.h>
+#include <linux/sched/signal.h>
+#include "cam_subdevice_hub.h"
+#endif
 
 #include "cam_req_mgr_util.h"
 #include "cam_mem_mgr.h"
@@ -206,6 +216,20 @@ static void cam_mem_put_slot(int32_t idx)
 	mutex_unlock(&tbl.m_lock);
 }
 
+#ifdef __CAMERA_EDITOR__
+/*liubo@pico camera, 20230109 changed for release resource when process crashed*/
+bool cam_mem_state_inited(void)
+{
+	if (!atomic_read(&cam_mem_mgr_state)) {
+		CAM_ERR(CAM_MEM, "failed. mem_mgr not initialized");
+		return false;
+	}
+	else{
+		CAM_ERR(CAM_MEM, "mem_mgr already initialized");
+		return true;
+	}
+}
+#endif
 int cam_mem_get_io_buf(int32_t buf_handle, int32_t mmu_handle,
 	dma_addr_t *iova_ptr, size_t *len_ptr)
 {
@@ -398,6 +422,10 @@ static int cam_mem_util_get_dma_buf(size_t len,
 	return rc;
 }
 
+#ifdef __CAMERA_EDITOR__
+/*liubo@pico camera, 20230109 changed for release resource when process crashed*/
+extern int get_fd_start_idx(void);
+#endif
 static int cam_mem_util_get_dma_buf_fd(size_t len,
 	size_t align,
 	unsigned int heap_id_mask,
@@ -422,12 +450,27 @@ static int cam_mem_util_get_dma_buf_fd(size_t len,
 	if (IS_ERR_OR_NULL(*buf))
 		return -ENOMEM;
 
+#ifdef __CAMERA_EDITOR__
+	/*liubo@pico camera, 20230109 changed for release resource when process crashed*/
+	/*we need to set buf fd global unique*/
+	{
+		*fd = __alloc_fd(current->files, get_fd_start_idx(), rlimit(RLIMIT_NOFILE), O_CLOEXEC);
+		if (*fd < 0) {
+			CAM_ERR(CAM_MEM, "can not alloc fd, idx: %d", get_fd_start_idx());
+			rc = -ENOMEM;
+			goto get_fd_fail;
+		}
+		fd_install(*fd, (*buf)->file);
+	}
+
+#else
 	*fd = dma_buf_fd(*buf, O_CLOEXEC);
 	if (*fd < 0) {
 		CAM_ERR(CAM_MEM, "get fd fail, *fd=%d", *fd);
 		rc = -EINVAL;
 		goto get_fd_fail;
 	}
+#endif
 
 	/*
 	 * increment the ref count so that ref count becomes 2 here
@@ -746,6 +789,9 @@ int cam_mem_mgr_map(struct cam_mem_mgr_map_cmd *cmd)
 	struct dma_buf *dmabuf;
 	dma_addr_t hw_vaddr = 0;
 	size_t len = 0;
+#ifdef __CAMERA_EDITOR__
+	int32_t orignal_fd;
+#endif
 
 	if (!atomic_read(&cam_mem_mgr_state)) {
 		CAM_ERR(CAM_MEM, "failed. mem_mgr not initialized");
@@ -774,7 +820,22 @@ int cam_mem_mgr_map(struct cam_mem_mgr_map_cmd *cmd)
 		CAM_ERR(CAM_MEM, "Failed to import dma_buf fd");
 		return -EINVAL;
 	}
-
+#ifdef __CAMERA_EDITOR__
+	/*fangxiaofei@pico camera, 20230413 changed for provider import buffer failed*/
+	/*we need to set buf fd global unique*/
+	{
+		orignal_fd = cmd->fd;
+		cmd->fd = f_dupfd(get_fd_start_idx(),dmabuf->file,O_CLOEXEC);
+		if (cmd->fd < 0) {
+			CAM_ERR(CAM_MEM, "can not alloc fd, idx: %d", get_fd_start_idx());
+			rc = -ENOMEM;
+			cmd->fd = orignal_fd;
+			goto map_fail;
+		}
+		CAM_DBG(CAM_MEM, "fd %d map to new fd: %d tgid: %d", orignal_fd,
+			 cmd->fd, task_tgid_nr(current));
+	}
+#endif
 	mutex_lock(&tbl.m_lock);
 	if ((cmd->flags & CAM_MEM_FLAG_HW_READ_WRITE) ||
 		(cmd->flags & CAM_MEM_FLAG_PROTECTED_MODE)) {
@@ -826,7 +887,9 @@ int cam_mem_mgr_map(struct cam_mem_mgr_map_cmd *cmd)
 
 	cmd->out.buf_handle = tbl.bufq[idx].buf_handle;
 	cmd->out.vaddr = 0;
-
+#ifdef __CAMERA_EDITOR__
+	cmd->fd = orignal_fd;
+#endif
 	CAM_DBG(CAM_MEM,
 		"fd=%d, flags=0x%x, num_hdl=%d, idx=%d, buf handle=%x, len=%zu",
 		cmd->fd, cmd->flags, cmd->num_hdl, idx, cmd->out.buf_handle,
@@ -977,6 +1040,9 @@ static int cam_mem_util_unmap(int32_t idx,
 {
 	int rc = 0;
 	enum cam_smmu_region_id region = CAM_SMMU_REGION_SHARED;
+#ifdef __CAMERA_EDITOR__
+	bool needclose = false;
+#endif
 
 	if (idx >= CAM_MEM_BUFQ_MAX || idx <= 0) {
 		CAM_ERR(CAM_MEM, "Incorrect index");
@@ -1040,6 +1106,16 @@ static int cam_mem_util_unmap(int32_t idx,
 	if (tbl.bufq[idx].dma_buf)
 		dma_buf_put(tbl.bufq[idx].dma_buf);
 
+#ifdef __CAMERA_EDITOR__
+	if ((tbl.bufq[idx].is_imported == true) && (tbl.bufq[idx].fd >= 0)) {
+		needclose = cam_device_hub_match_tgid(task_tgid_nr(current)) & (current->files != NULL);
+		CAM_DBG(CAM_MEM, "%s close fd: %d, pid: %d",
+			 needclose ? "need" : "not need", tbl.bufq[idx].fd,
+			 task_tgid_nr(current));
+		if (needclose)
+			__close_fd(current->files, tbl.bufq[idx].fd);
+	}
+#endif
 	tbl.bufq[idx].fd = -1;
 	tbl.bufq[idx].dma_buf = NULL;
 	tbl.bufq[idx].is_imported = false;

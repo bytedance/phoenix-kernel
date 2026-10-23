@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (c) 2016-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef __FG_CORE_H__
@@ -166,7 +169,9 @@ enum fg_irq_index {
  */
 enum fg_sram_param_id {
 	FG_SRAM_BATT_SOC = 0,
+	FG_SRAM_CUTOFF_SOC,
 	FG_SRAM_FULL_SOC,
+	FG_SRAM_SYSTEM_SOC,
 	FG_SRAM_MONOTONIC_SOC,
 	FG_SRAM_VOLTAGE_PRED,
 	FG_SRAM_OCV,

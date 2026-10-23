@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2018-2019, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef __H_CVP_CORE_HFI_H__
@@ -268,6 +271,8 @@ struct iris_hfi_device {
 	struct msm_cvp_capability *sys_init_capabilities;
 	struct iris_hfi_vpu_ops *vpu_ops;
 	struct delayed_work dsp_init_work;
+	/*liubo@pico camera buf fix: hfi send package stack overflow*/
+	struct cvp_kmd_hfi_packet *g_pkt;
 };
 
 void cvp_iris_hfi_delete_device(void *device);

@@ -1,20 +1,33 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2002,2008-2021, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/debugfs.h>
 #include <linux/io.h>
+#include <linux/proc_fs.h>
 
 #include "kgsl_debugfs.h"
 #include "kgsl_device.h"
 #include "kgsl_sharedmem.h"
+#include "adreno_drawctxt.h"
 
 /*default log levels is error for everything*/
 #define KGSL_LOG_LEVEL_MAX     7
+#define GPU_PROC_DIR    "gpu_procs"
+
+/* For tearing self-sensing mechanism */
+struct compositor_data {
+	uint32_t latest_ts;
+	uint64_t frame_flow[FRAME_FLOW_SIZE][DESC_CNT];
+};
 
 struct dentry *kgsl_debugfs_dir;
 static struct dentry *proc_d_debugfs;
+static struct proc_dir_entry *procfs;
 
 static int _strict_set(void *data, u64 val)
 {
@@ -132,15 +145,19 @@ static int print_mem_entry(void *data, void *ptr)
 {
 	struct seq_file *s = data;
 	struct kgsl_mem_entry *entry = ptr;
+#ifdef CONFIG_GRAPHIC_SWAP
+	char flags[11];
+#else
 	char flags[10];
+#endif
 	char usage[16];
 	struct kgsl_memdesc *m = &entry->memdesc;
 	unsigned int usermem_type = kgsl_memdesc_usermem_type(m);
 	int egl_surface_count = 0, egl_image_count = 0, total_count = 0;
-	int64_t entry_mapped;
-	int64_t entry_unmapped;
-	char *name;
 	char metadata[KGSL_GPUOBJ_ALLOC_METADATA_MAX+1] = {0};
+#if FEAT_EGL_STATISTIC
+	int client_count = 0;
+#endif
 
 	if (m->flags & KGSL_MEMFLAGS_SPARSE_VIRT)
 		return 0;
@@ -158,31 +175,53 @@ static int print_mem_entry(void *data, void *ptr)
 	flags[6] = atomic_read(&entry->map_count) ? 'Y' : 'N';
 	flags[7] = kgsl_memdesc_is_secured(m) ?  's' : '-';
 	flags[8] = m->flags & KGSL_MEMFLAGS_SPARSE_PHYS ? 'P' : '-';
+#ifdef CONFIG_GRAPHIC_SWAP
+	flags[9] = atomic_read(&entry->memdesc.swap->swapped) ? 'S' : '-';
+	flags[10] = '\0';
+#else
 	flags[9] = '\0';
+#endif
 
 	kgsl_get_memory_usage(usage, sizeof(usage), m->flags);
 
 	if (usermem_type == KGSL_MEM_ENTRY_ION)
 		kgsl_get_egl_counts(entry, &egl_surface_count,
+#if FEAT_EGL_STATISTIC
+						&egl_image_count, &total_count, &client_count);
+#else
 						&egl_image_count, &total_count);
-	entry_mapped = atomic_long_read(&m->mapsize);
-	entry_unmapped = atomic_long_read(&m->physsize) - entry_mapped;
-	if (entry->priv_data)
-		name = get_dma_buf_name(entry);
-
-	seq_printf(s, "%pK %pK %16llu %5d %9s %10s %16s %5d %16d %6d %6d %6d %6llu %6llu %6llu %10s",
+#endif
+#ifdef CONFIG_GRAPHIC_SWAP
+	seq_printf(s, "%pK %pK %10llu %5d %10s %10s",
+#else
+	seq_printf(s, "%pK %pK %10llu %5d %9s %10s",
+#endif
 			(uint64_t *)(uintptr_t) m->gpuaddr,
 			/*
 			 * Show zero for the useraddr - we can't reliably track
 			 * that value for multiple vmas anyway
 			 */
 			0, m->size, entry->id, flags,
-			memtype_str(usermem_type),
+			memtype_str(usermem_type));
+//Smt: [CONFIG_GRAPHIC_SWAP] {@
+#if FEAT_EGL_STATISTIC
+	seq_printf(s, " %14s %5d %10d %6d %6d %6d %6d",
+#else
+	seq_printf(s, " %14s %5d %10d %6d %6d %6d",
+#endif
+//@}
 			usage, (m->sgt ? m->sgt->nents : 0),
 			atomic_read(&entry->map_count),
-			egl_surface_count, egl_image_count, total_count,
-			atomic_long_read(&m->physsize), entry_mapped, entry_unmapped,
-			name);
+
+#if FEAT_EGL_STATISTIC
+			egl_surface_count, egl_image_count, total_count, client_count);
+#else
+			egl_surface_count, egl_image_count, total_count);
+#endif
+	seq_printf(s, " %13lld %10lld %10lld %10s",
+			atomic_long_read(&m->physsize), atomic_long_read(&m->mapsize),
+			atomic_long_read(&m->physsize) - atomic_long_read(&m->mapsize),
+			entry->priv_data ? get_dma_buf_name(entry) : "");
 
 	memcpy(metadata, entry->metadata, sizeof(entry->metadata));
 	if (metadata[0] != 0)
@@ -251,10 +290,19 @@ static void *process_mem_seq_next(struct seq_file *s, void *ptr,
 static int process_mem_seq_show(struct seq_file *s, void *ptr)
 {
 	if (ptr == SEQ_START_TOKEN) {
-		seq_printf(s, "%16s %16s %16s %5s %9s %10s %16s %5s %16s %6s %6s %6s %6s %6s %6s %6s\n",
-			"gpuaddr", "useraddr", "size", "id", "flags", "type",
-			"usage", "sglen", "mapcount", "eglsrf", "eglimg", "totalcount",
-			"physsize", "mapped", "unmapped", "dmaname");
+		seq_printf(s, "%16s %16s %10s %5s %9s %10s",
+			"gpuaddr", "useraddr", "size", "id", "flags", "type");
+//Smt: [CONFIG_GRAPHIC_SWAP] {@
+#if FEAT_EGL_STATISTIC
+		seq_printf(s, " %14s %5s %10s %6s %6s %6s %6s",
+			"usage", "sglen", "mapcount", "eglsrf", "eglimg", "totalcount", "client");
+#else
+		seq_printf(s, " %14s %5s %10s %6s %6s %6s",
+//@}
+			"usage", "sglen", "mapcount", "eglsrf", "eglimg", "totalcount");
+#endif
+		seq_printf(s, "%10s %10s %10s %10s\n", "physsize",
+			"mapped", "unmapped", "dmaname");
 		return 0;
 	} else
 		return print_mem_entry(s, ptr);
@@ -398,6 +446,88 @@ static const struct file_operations global_fops = {
 	.release = globals_release,
 };
 
+static int proc_status_show(struct seq_file *m, void *v)
+{
+	struct kgsl_process_private *proc_priv;
+	pid_t pid = (pid_t)(unsigned long)m->private;
+	struct adreno_context *drawctxt;
+	uint64_t us;
+
+	proc_priv = kgsl_process_private_find(pid);
+	if (!proc_priv)
+		return -ENODEV;
+
+	us = proc_priv->ticks_on_gpu * 10;
+	do_div(us, GPU_CLK_FREQ);
+	seq_printf(m, "us_on_gpu: %ld\n", us);
+	seq_printf(m, "gmem_used: %ld\n",
+		   atomic_long_read(&proc_priv->stats[KGSL_MEM_ENTRY_KERNEL].cur));
+
+	read_lock(&proc_priv->ctxt_lock);
+	seq_printf(m, "us_render:\n");
+
+	list_for_each_entry(drawctxt, &proc_priv->ctxt_list, node) {
+		if (!drawctxt->used_gpu)
+			continue;
+
+		seq_printf(m, "  context-%u:\n", drawctxt->base.id);
+		us = drawctxt->ticks_render_fact * 10;
+		do_div(us, GPU_CLK_FREQ);
+		seq_printf(m, "  * %lu\n", us);
+		us = drawctxt->ticks_render * 10;
+		do_div(us, GPU_CLK_FREQ);
+		seq_printf(m, "    %lu\n", us);
+	}
+	read_unlock(&proc_priv->ctxt_lock);
+
+	kgsl_process_private_put(proc_priv);
+
+	return 0;
+}
+
+static int total_status_show(struct seq_file *m, void *v)
+{
+	struct kgsl_device *device = (struct kgsl_device *)m->private;
+	struct kgsl_clk_stats *stats = &device->pwrctrl.clk_stats;
+
+	seq_printf(m, "busy_percent: %d\n", stats->busy_percent);
+	seq_printf(m, "load_percent: %d\n", stats->load_percent);
+	seq_printf(m, "cur_freq: %ld\n", stats->cur_freq);
+	seq_printf(m, "max_freq: %ld\n", device->pwrscale.freq_table[0]);
+
+	/*
+	 *   reset stats when gpu stops
+	 *  #define KGSL_PWRFLAGS_AXI_ON   2
+	 */
+	if (!test_bit(BIT(1), &device->pwrctrl.power_flags)) {
+		stats->busy_percent = 0;
+		stats->load_percent = 0;
+		stats->cur_freq = 0;
+	}
+
+	return 0;
+}
+
+static int compositor_show(struct seq_file *m, void *v)
+{
+	struct compositor_data data = { 0 };
+	int len, ret;
+
+	data.latest_ts = latest_compositor_ts;
+	ret = get_frame_flow(data.frame_flow,
+			     FRAME_FLOW_SIZE);
+	if (ret)
+		return -EINVAL;
+
+	len = sizeof(data);
+	if (m->count + len < m->size) {
+		memcpy(m->buf, &data, len);
+		m->count += len;
+	}
+
+	return 0;
+}
+
 /**
  * kgsl_process_init_debugfs() - Initialize debugfs for a process
  * @private: Pointer to process private structure created for the process
@@ -415,7 +545,6 @@ void kgsl_process_init_debugfs(struct kgsl_process_private *private)
 	snprintf(name, sizeof(name), "%d", pid_nr(private->pid));
 
 	private->debug_root = debugfs_create_dir(name, proc_d_debugfs);
-
 	/*
 	 * Both debugfs_create_dir() and debugfs_create_file() return
 	 * ERR_PTR(-ENODEV) if debugfs is disabled in the kernel but return
@@ -423,7 +552,6 @@ void kgsl_process_init_debugfs(struct kgsl_process_private *private)
 	 * for ERROR or NULL and only print a warning on an actual failure
 	 * (i.e. - when the return value is NULL)
 	 */
-
 	if (IS_ERR_OR_NULL(private->debug_root)) {
 		WARN((private->debug_root == NULL),
 			"Unable to create debugfs dir for %s\n", name);
@@ -434,7 +562,6 @@ void kgsl_process_init_debugfs(struct kgsl_process_private *private)
 	dentry = debugfs_create_file("mem", 0444, private->debug_root,
 		(void *) ((unsigned long) pid_nr(private->pid)),
 		&process_mem_fops);
-
 	if (IS_ERR_OR_NULL(dentry))
 		WARN((dentry == NULL),
 			"Unable to create 'mem' file for %s\n", name);
@@ -442,14 +569,20 @@ void kgsl_process_init_debugfs(struct kgsl_process_private *private)
 	dentry = debugfs_create_file("sparse_mem", 0444, private->debug_root,
 		(void *) ((unsigned long) pid_nr(private->pid)),
 		&process_sparse_mem_fops);
-
 	if (IS_ERR_OR_NULL(dentry))
 		WARN((dentry == NULL),
 			"Unable to create 'sparse_mem' file for %s\n", name);
 
+	private->proc_dir = proc_mkdir(name, procfs);
+	if (!private->proc_dir)
+		return;
+
+	proc_create_single_data("status", 0444, private->proc_dir,
+				proc_status_show,
+				(void *) ((unsigned long) pid_nr(private->pid)));
 }
 
-void kgsl_core_debugfs_init(void)
+void kgsl_core_debugfs_init(struct kgsl_device *device)
 {
 	struct dentry *debug_dir;
 
@@ -466,9 +599,22 @@ void kgsl_core_debugfs_init(void)
 		&_strict_fops);
 
 	proc_d_debugfs = debugfs_create_dir("proc", kgsl_debugfs_dir);
+
+	procfs = proc_mkdir(GPU_PROC_DIR, NULL);
+	if (!procfs)
+		return;
+
+	proc_create_single_data("total_stats", 0444, procfs,
+				total_status_show,
+				(void *)device);
+
+	proc_create_single_data("compositor", 0444, procfs,
+				compositor_show,
+				(void *)device);
 }
 
 void kgsl_core_debugfs_close(void)
 {
 	debugfs_remove_recursive(kgsl_debugfs_dir);
+	remove_proc_subtree(GPU_PROC_DIR, NULL);
 }

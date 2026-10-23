@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2002,2007-2019,2021, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/slab.h>
@@ -8,6 +11,9 @@
 #include "kgsl_device.h"
 #include "kgsl_mmu.h"
 #include "kgsl_sharedmem.h"
+
+#define KGSL_ONLINE_TAP_ENABLED
+#include "kgsl_online_tap.h"
 
 static void pagetable_remove_sysfs_objects(struct kgsl_pagetable *pagetable);
 
@@ -379,6 +385,8 @@ kgsl_mmu_map(struct kgsl_pagetable *pagetable,
 				struct kgsl_memdesc *memdesc)
 {
 	int size;
+	DEFINE_KGSL_TAP_DURATION;
+	kgsl_online_tap_begin();
 
 	if (!memdesc->gpuaddr)
 		return -EINVAL;
@@ -406,6 +414,8 @@ kgsl_mmu_map(struct kgsl_pagetable *pagetable,
 		/* This is needed for non-sparse mappings */
 		memdesc->priv |= KGSL_MEMDESC_MAPPED;
 	}
+
+	kgsl_online_tap_end(gmem.p_gmap);
 
 	return 0;
 }
@@ -473,6 +483,8 @@ kgsl_mmu_unmap(struct kgsl_pagetable *pagetable,
 		struct kgsl_memdesc *memdesc)
 {
 	int ret = 0;
+	DEFINE_KGSL_TAP_DURATION;
+	kgsl_online_tap_begin();
 
 	if (memdesc->size == 0)
 		return -EINVAL;
@@ -497,6 +509,8 @@ kgsl_mmu_unmap(struct kgsl_pagetable *pagetable,
 		if (!kgsl_memdesc_is_global(memdesc))
 			memdesc->priv &= ~KGSL_MEMDESC_MAPPED;
 	}
+
+	kgsl_online_tap_end(gmem.p_gumap);
 
 	return ret;
 }
@@ -677,10 +691,10 @@ enum kgsl_mmutype kgsl_mmu_get_mmutype(struct kgsl_device *device)
 EXPORT_SYMBOL(kgsl_mmu_get_mmutype);
 
 bool kgsl_mmu_gpuaddr_in_range(struct kgsl_pagetable *pagetable,
-		uint64_t gpuaddr)
+		uint64_t gpuaddr, uint64_t size)
 {
 	if (PT_OP_VALID(pagetable, addr_in_range))
-		return pagetable->pt_ops->addr_in_range(pagetable, gpuaddr);
+		return pagetable->pt_ops->addr_in_range(pagetable, gpuaddr, size);
 
 	return false;
 }
@@ -716,7 +730,7 @@ EXPORT_SYMBOL(kgsl_mmu_get_qtimer_global_entry);
  */
 
 static bool nommu_gpuaddr_in_range(struct kgsl_pagetable *pagetable,
-		uint64_t gpuaddr)
+		uint64_t gpuaddr, uint64_t size)
 {
 	return (gpuaddr != 0) ? true : false;
 }

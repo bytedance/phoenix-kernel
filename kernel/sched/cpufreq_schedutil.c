@@ -7,6 +7,9 @@
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
@@ -299,12 +302,7 @@ static unsigned int get_next_freq(struct sugov_policy *sg_policy,
 	unsigned int freq = arch_scale_freq_invariant() ?
 				policy->cpuinfo.max_freq : policy->cur;
 
-	freq = map_util_freq(util, freq, max);
-
 	switch(sg_policy->tunables->up_freq_level){
-		case 0:
-			freq = map_util_freq(util, freq, max);
-			break;
 		case 1:
 			freq = (freq + (freq >> 1)) * util / max;
 			break;

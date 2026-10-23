@@ -18,6 +18,9 @@
  * You should have received a copy of the GNU General Public License
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
   */
 
 #ifndef SPIDEV_H
@@ -137,17 +140,17 @@ struct spi_ioc_transfer {
 /* Read / Write of the SPI mode field */
 #define SPI_IOC_RD_MODE32		_IOR(SPI_IOC_MAGIC, 5, __u32)
 #define SPI_IOC_WR_MODE32		_IOW(SPI_IOC_MAGIC, 5, __u32)
-/* Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --start*/
 #define SPI_IOC_RD_SPI_STATUS           _IOR(SPI_IOC_MAGIC, 6, __u32)
 #define SPI_IOC_SET_RFIC_IO2_STATUS     _IOR(SPI_IOC_MAGIC, 7, __u32)
 #define SPI_IOC_SET_RFIC_IO3_STATUS     _IOR(SPI_IOC_MAGIC, 8, __u32)
 #define SPI_IOC_SET_POWER_STATUS        _IOR(SPI_IOC_MAGIC, 9, __u32)
-#define SPI_IOC_GET_POWER_COUNTER       _IOR(SPI_IOC_MAGIC, 10, __u32)
+#define SPI_IOC_GET_POWER_COUNT         _IOR(SPI_IOC_MAGIC, 10, __u32)
+#define SPI_IOC_CLEAN_FIFO              _IOR(SPI_IOC_MAGIC, 11, __u32)
+#define SPI_IOC_SET_STATION_MODE	_IOR(SPI_IOC_MAGIC, 12, __u32)
 extern int cam_spidev_write(unsigned char *buffer, int count);
 extern int spidev_mcu_power_on(void);
 extern int spidev_mcu_power_off(void);
-extern int spidev_mcu_show_counter(void);
-/* Add by PICO_Driver clark.tian for task55837: Ble-Mcu-52840 spi debug --end*/
+extern int spidev_mcu_show_count(void);
 
 
 

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/list.h>
@@ -262,7 +265,12 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 		       dsi_display->name, rc);
 		goto error;
 	}
+	mutex_unlock(&panel->panel_lock);
 
+	if (panel->bl_config.temp_dependent_timing) {
+		dsi_panel_temp_dependent_bl_task(&panel->bl_config.bl_temp_dwork.work);
+	}
+	return rc;
 error:
 	mutex_unlock(&panel->panel_lock);
 	return rc;
@@ -830,12 +838,18 @@ static int dsi_display_status_check_te(struct dsi_display *display)
 	return rc;
 }
 
+static u32 esd_reset_enable = 0;
+
 static int dsi_display_status_check_te1_esd(struct dsi_display *display)
 {
     int rc = 1;
     int i;
     int te1_gpio_left_level = 0;
     int te1_gpio_right_level = 0;
+
+	int te1_gpio_left_num = 0;
+	int te1_gpio_right_num = 0;
+
 
     for(i=0;i<3;i++){
         if(gpio_is_valid(display->disp_te1_left_gpio)){
@@ -846,13 +860,18 @@ static int dsi_display_status_check_te1_esd(struct dsi_display *display)
             te1_gpio_right_level = gpio_get_value(display->disp_te1_right_gpio);
         }
 
-        if(te1_gpio_left_level || te1_gpio_right_level){
-            pr_err("left gpio:%d right gpio:%d\n",te1_gpio_left_level,te1_gpio_right_level);
-            rc = -EINVAL;
+        if(te1_gpio_left_level) te1_gpio_left_num++;
+        if(te1_gpio_right_level) te1_gpio_right_num++;
+
+        if((te1_gpio_left_num>2) || (te1_gpio_right_num>2)){
+			pr_err("left gpio:%d right gpio:%d\n",te1_gpio_left_level,te1_gpio_right_level);
+			if(esd_reset_enable){
+				rc = -EINVAL;
+			}
             break;
         }
 
-        msleep(10);
+        msleep(100);
     }
 
     return rc;
@@ -3054,7 +3073,7 @@ static ssize_t dsi_host_transfer(struct mipi_dsi_host *host,
 		}
 	}
 
-	if (display->ctrl_count > 1 && !(msg->flags & MIPI_DSI_MSG_UNICAST)) {
+	if (display->ctrl_count > 1 && !(msg->flags & MIPI_DSI_MSG_UNICAST) && (msg->tx_flag == 0)) {
 		rc = dsi_display_broadcast_cmd(display, msg);
 		if (rc) {
 			DSI_ERR("[%s] cmd broadcast failed, rc=%d\n",
@@ -5775,6 +5794,11 @@ int dsi_display_dev_remove(struct platform_device *pdev)
 	}
 
 	display = platform_get_drvdata(pdev);
+	if (!display || !display->panel_node) {
+		DSI_ERR("invalid display\n");
+		return -EINVAL;
+	}
+
 
 	/* decrement ref count */
 	of_node_put(display->panel_node);
@@ -7864,6 +7888,8 @@ int dsi_display_enable(struct dsi_display *display)
 	/* Engine states and panel states are populated during splash
 	 * resource init and hence we return early
 	 */
+	display->panel->bl_config.bl_start = ktime_get();
+
 	if (display->is_cont_splash_enabled) {
 
 		dsi_display_config_ctrl_for_cont_splash(display);
@@ -8155,6 +8181,8 @@ static int __init dsi_display_register(void)
 	dsi_ctrl_drv_register();
 
 	dsi_display_parse_boot_display_selection();
+
+	debugfs_create_u32("esd_rst_en", S_IRUGO | S_IWUSR, NULL, &esd_reset_enable);
 
 	return platform_driver_register(&dsi_display_driver);
 }

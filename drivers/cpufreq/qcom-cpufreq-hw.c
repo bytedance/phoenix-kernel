@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/cpufreq.h>
@@ -72,12 +75,16 @@ struct cpufreq_qcom {
 	cpumask_t related_cpus;
 	unsigned int max_cores;
 	unsigned int lut_max_entries;
+	unsigned int dcvsh_freq_limit_time;
 	unsigned long xo_rate;
 	unsigned long cpu_hw_rate;
 	unsigned long dcvsh_freq_limit;
+	unsigned long  total_time;
 	struct delayed_work freq_poll_work;
 	struct mutex dcvsh_lock;
 	struct device_attribute freq_limit_attr;
+	struct device_attribute freq_limit_time_attr;
+	struct device_attribute total_time_attr;
 	struct skipped_freq skip_data;
 	int dcvsh_irq;
 	char dcvsh_irq_name[MAX_FN_SIZE];
@@ -122,6 +129,21 @@ static struct cpufreq_counter qcom_cpufreq_counter[NR_CPUS];
 static struct cpufreq_qcom *qcom_freq_domain_map[NR_CPUS];
 
 static unsigned int qcom_cpufreq_hw_get(unsigned int cpu);
+
+static ssize_t dcvsh_freq_limit_time_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct cpufreq_qcom *c = container_of(attr, struct cpufreq_qcom,
+						freq_limit_time_attr);
+	return snprintf(buf, PAGE_SIZE, "%lu\n", c->dcvsh_freq_limit_time);
+}
+static ssize_t total_time_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct cpufreq_qcom *c = container_of(attr, struct cpufreq_qcom,
+						total_time_attr);
+	return snprintf(buf, PAGE_SIZE, "%lu\n", ktime_to_ms(ktime_get_boottime()) - c->total_time);
+}
 
 static ssize_t dcvsh_freq_limit_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
@@ -176,6 +198,8 @@ static void limits_dcvsh_poll(struct work_struct *work)
 	if (freq_limit != dcvsh_freq) {
 		mod_delayed_work(system_highpri_wq, &c->freq_poll_work,
 				msecs_to_jiffies(LIMITS_POLLING_DELAY_MS));
+		if (freq_limit < dcvsh_freq)
+			c->dcvsh_freq_limit_time++;
 	} else {
 		/* Update scheduler for throttle removal */
 		limits_mitigation_notify(c, false);
@@ -320,6 +344,27 @@ static unsigned int qcom_cpufreq_hw_get(unsigned int cpu)
 	return policy->freq_table[index].frequency;
 }
 
+static unsigned int qcom_cpufreq_hw_get_real(unsigned int cpu)
+{
+	struct cpufreq_qcom *c;
+	struct cpufreq_policy *policy;
+	unsigned int index;
+	unsigned int cur_freq_real;
+
+	policy = cpufreq_cpu_get_raw(cpu);
+	if (!policy)
+		return 0;
+
+	c = policy->driver_data;
+
+        index = readl_relaxed(c->reg_bases[REG_PERF_STATE]);
+        index = min(index, c->lut_max_entries - 1);
+
+	cur_freq_real = min((unsigned int)c->dcvsh_freq_limit, policy->freq_table[index].frequency);
+
+	return cur_freq_real;
+}
+
 static unsigned int
 qcom_cpufreq_hw_fast_switch(struct cpufreq_policy *policy,
 			    unsigned int target_freq)
@@ -387,6 +432,15 @@ static int qcom_cpufreq_hw_cpu_init(struct cpufreq_policy *policy)
 		c->freq_limit_attr.attr.mode = 0444;
 		c->dcvsh_freq_limit = U32_MAX;
 		device_create_file(cpu_dev, &c->freq_limit_attr);
+		c->freq_limit_time_attr.attr.name = "dcvsh_freq_limit_time";
+		c->freq_limit_time_attr.show = dcvsh_freq_limit_time_show;
+		c->freq_limit_time_attr.attr.mode = 0444;
+		c->dcvsh_freq_limit_time = 0;
+		device_create_file(cpu_dev, &c->freq_limit_time_attr);
+		c->total_time_attr.attr.name = "total_time";
+		c->total_time_attr.show = total_time_show;
+		c->total_time_attr.attr.mode = 0444;
+		device_create_file(cpu_dev, &c->total_time_attr);
 	}
 
 	return 0;
@@ -433,6 +487,7 @@ static struct cpufreq_driver cpufreq_qcom_hw_driver = {
 	.verify		= cpufreq_generic_frequency_table_verify,
 	.target_index	= qcom_cpufreq_hw_target_index,
 	.get		= qcom_cpufreq_hw_get,
+	.get_real	= qcom_cpufreq_hw_get_real,
 	.init		= qcom_cpufreq_hw_cpu_init,
 	.fast_switch    = qcom_cpufreq_hw_fast_switch,
 	.name		= "qcom-cpufreq-hw",
@@ -640,6 +695,7 @@ static int qcom_cpu_resources_init(struct platform_device *pdev,
 		}
 	}
 
+	c->total_time = ktime_to_ms(ktime_get_boottime());
 	for_each_cpu(cpu_r, &c->related_cpus)
 		qcom_freq_domain_map[cpu_r] = c;
 

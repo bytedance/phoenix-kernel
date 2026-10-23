@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/debugfs.h>
@@ -796,7 +799,7 @@ static struct msm_vidc_codec_capability kona_capabilities[] = {
 	{CAP_FRAME_WIDTH, DOMAINS_ALL, CODECS_ALL, 128, 8192, 1, 1920},
 	{CAP_FRAME_HEIGHT, DOMAINS_ALL, CODECS_ALL, 128, 8192, 1, 1080},
 	/* (8192 * 4320) / 256 */
-	{CAP_MBS_PER_FRAME, DOMAINS_ALL, CODECS_ALL, 64, 138240, 1, 138240},
+	{CAP_MBS_PER_FRAME, DOMAINS_ALL, CODECS_ALL, 64, 262144, 1, 262144},
 	/* ((1920 * 1088) / 256) * 960 fps */
 	{CAP_MBS_PER_SECOND, DOMAINS_ALL, CODECS_ALL, 64, 7833600, 1, 7833600},
 	{CAP_FRAMERATE, DOMAINS_ALL, CODECS_ALL, 1, 960, 1, 30},
@@ -856,8 +859,8 @@ static struct msm_vidc_codec_capability kona_capabilities[] = {
 	{CAP_SECURE_BITRATE, DOMAINS_ALL, CODECS_ALL, 1, 40000000, 1, 20000000},
 
 	/* Batch Mode Decode */
-	{CAP_BATCH_MAX_MB_PER_FRAME, DEC, CODECS_ALL, 64, 34816, 1, 34816},
-	/* (4096 * 2176) / 256 */
+	{CAP_BATCH_MAX_MB_PER_FRAME, DEC, CODECS_ALL, 64, 34560, 1, 34560},
+	/* (4096 * 2160) / 256 */
 	{CAP_BATCH_MAX_FPS, DEC, CODECS_ALL, 1, 120, 1, 120},
 
 	/* Lossless encoding usecase specific */
@@ -1289,11 +1292,15 @@ static struct msm_vidc_common_data kona_common_data[] = {
 	},
 	{
 		.key = "qcom,max-hw-load",
-		.value = 7833600,
+		.value = 8678880,
 		/**
 		 * (7680x4320@60fps, 3840x2176@240fps
 		 * Greater than 4096x2176@120fps,
 		 *  8192x4320@48fps)
+		 *
+		 * We add additional 1920x1920@30fps. Considering fps
+		 * fluctuation, multiple coefficient 1.05 finally.
+		 * (3840x2176@240 + 1920x1920@30) * 1.05
 		 */
 
 	},
@@ -1303,7 +1310,13 @@ static struct msm_vidc_common_data kona_common_data[] = {
 	},
 	{
 		.key = "qcom,max-mbpf",
-		.value = 173056,	/* (8192x4320)/256 + (4096x2176)/256*/
+		.value = 296960,
+		/**
+		 * Bytedance :{@
+		 * old value(1107): (8192x4320)/256 + (4096x2176)/256
+		 * new value: (8192x8192)/256 + (4096x2176)/256
+		 * @}
+		*/
 	},
 	{
 		.key = "qcom,max-hq-mbs-per-frame",

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2002,2007-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #include <linux/delay.h>
 #include <linux/input.h>
@@ -24,6 +27,9 @@
 #include "adreno_llc.h"
 #include "adreno_trace.h"
 #include "kgsl_trace.h"
+
+#define KGSL_ONLINE_TAP_ENABLED
+#include "kgsl_online_tap.h"
 
 /* Include the master list of GPU cores that are supported */
 #include "adreno-gpulist.h"
@@ -374,7 +380,7 @@ static void adreno_input_work(struct work_struct *work)
 			struct adreno_device, input_work);
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	device->flags |= KGSL_FLAG_WAKE_ON_TOUCH;
 
@@ -392,7 +398,7 @@ static void adreno_input_work(struct work_struct *work)
 	 */
 	mod_timer(&device->idle_timer,
 		jiffies + msecs_to_jiffies(adreno_wake_timeout));
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 }
 
 /*
@@ -567,6 +573,8 @@ void adreno_hang_int_callback(struct adreno_device *adreno_dev, int bit)
 	/* Trigger a fault in the dispatcher - this will effect a restart */
 	adreno_set_gpu_fault(adreno_dev, ADRENO_HARD_FAULT);
 	adreno_dispatcher_schedule(KGSL_DEVICE(adreno_dev));
+
+	kgsl_online_tap_accu(stat.e_hw_hang);
 }
 
 /*
@@ -2806,7 +2814,7 @@ static int adreno_setproperty(struct kgsl_device_private *dev_priv,
 				break;
 			}
 
-			mutex_lock(&device->mutex);
+			rt_mutex_lock(&device->lock);
 
 			if (enable) {
 				device->pwrctrl.ctrl_flags = 0;
@@ -2825,7 +2833,7 @@ static int adreno_setproperty(struct kgsl_device_private *dev_priv,
 				kgsl_pwrscale_disable(device, true);
 			}
 
-			mutex_unlock(&device->mutex);
+			rt_mutex_unlock(&device->lock);
 			status = 0;
 		}
 		break;
@@ -3160,7 +3168,7 @@ int adreno_idle(struct kgsl_device *device)
 	 * more commands to the hardware
 	 */
 
-	if (WARN_ON(!mutex_is_locked(&device->mutex)))
+	if (WARN_ON(!rt_mutex_is_locked(&device->lock)))
 		return -EDEADLK;
 
 	/* Check if we are already idle before idling dispatcher */
@@ -3710,14 +3718,14 @@ void adreno_device_private_destroy(struct kgsl_device_private *dev_priv)
 		dev_priv);
 	struct adreno_perfcounter_list_node *p, *tmp;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	list_for_each_entry_safe(p, tmp, &adreno_priv->perfcounter_list, node) {
 		adreno_perfcounter_put(adreno_dev, p->groupid,
 					p->countable, PERFCOUNTER_FLAG_NONE);
 		list_del(&p->node);
 		kfree(p);
 	}
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	kfree(adreno_priv);
 }

@@ -1,13 +1,21 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2019-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef _CAM_VFE_TOP_COMMON_H_
 #define _CAM_VFE_TOP_COMMON_H_
 
 #define CAM_VFE_TOP_MUX_MAX 6
+#ifdef __CAMERA_EDITOR__
+/*changed by liubo@pico camera 20220827, increase time to bandwidth reduction*/
+#define CAM_VFE_DELAY_BW_REDUCTION_NUM_FRAMES 36
+#else
 #define CAM_VFE_DELAY_BW_REDUCTION_NUM_FRAMES 18
+#endif
 
 #include "cam_cpas_api.h"
 #include "cam_vfe_hw_intf.h"

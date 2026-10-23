@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2002,2007-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
-#include <linux/sched/clock.h>
 #include <linux/slab.h>
 
 #include "a3xx_reg.h"
@@ -63,7 +65,7 @@ static void adreno_get_submit_time(struct adreno_device *adreno_dev,
 	trace_adreno_cmdbatch_sync(rb->drawctxt_active, time->ticks);
 
 	/* Get the kernel clock for time since boot */
-	time->ktime = local_clock();
+	time->ktime = ktime_get();
 
 	/* Get the timeofday for the wall time (for the user) */
 	getnstimeofday(&time->utime);
@@ -321,6 +323,7 @@ static int _adreno_ringbuffer_probe(struct adreno_device *adreno_dev,
 	init_waitqueue_head(&rb->ts_expire_waitq);
 
 	spin_lock_init(&rb->preempt_lock);
+	spin_lock_init(&rb->dispatch_q.drawq_lock);
 
 	/*
 	 * Allocate mem for storing RB pagetables and commands to
@@ -500,12 +503,13 @@ adreno_ringbuffer_addcmds(struct adreno_ringbuffer *rb,
 
 	/*
 	 * Note that we cannot safely take drawctxt->mutex here without
-	 * potential mutex inversion with device->mutex which is held
+	 * potential mutex inversion with device->lock which is held
 	 * here. As a result, any other code that accesses this variable
-	 * must also use device->mutex.
+	 * must also use device->lock.
 	 */
 	if (drawctxt) {
 		drawctxt->internal_timestamp = rb->timestamp;
+		drawctxt->internal_rb = rb;
 		secured_ctxt = _check_secured(drawctxt, flags);
 	}
 
@@ -1245,11 +1249,11 @@ int adreno_ringbuffer_waittimestamp(struct adreno_ringbuffer *rb,
 			timestamp, KGSL_TIMESTAMP_RETIRED) ? 0 : -EBUSY;
 
 	ret = kgsl_add_event(device, &rb->events, timestamp,
-		adreno_ringbuffer_wait_callback, NULL);
+		adreno_ringbuffer_wait_callback, NULL, true);
 	if (ret)
 		return ret;
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	wait_time = msecs_to_jiffies(msecs);
 	if (wait_event_timeout(rb->ts_expire_waitq,
@@ -1258,7 +1262,7 @@ int adreno_ringbuffer_waittimestamp(struct adreno_ringbuffer *rb,
 		wait_time) == 0)
 		ret  = -ETIMEDOUT;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	/*
 	 * after wake up make sure that expected timestamp has retired
 	 * because the wakeup could have happened due to a cancel event

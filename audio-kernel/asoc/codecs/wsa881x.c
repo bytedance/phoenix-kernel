@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2015-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/module.h>
@@ -565,9 +568,16 @@ static const struct reg_sequence wsa881x_vi_txfe_en_2_0[] = {
 static int wsa881x_boost_ctrl(struct snd_soc_component *component, bool enable)
 {
 	dev_dbg(component->dev, "%s: enable:%d\n", __func__, enable);
-	if (enable)
-		snd_soc_component_update_bits(component, WSA881X_BOOST_EN_CTL,
-				0x80, 0x80);
+	if (enable) {
+		//Pico-Audio Start: AUDIO_F0028 fix low electric speaker playback has noise
+		snd_soc_component_update_bits(component, WSA881X_ANA_CTL, 0x01, 0x01);
+		snd_soc_component_update_bits(component, WSA881X_ANA_CTL, 0x04, 0x04);
+		snd_soc_component_update_bits(component, WSA881X_BOOST_PS_CTL, 0x40, 0x00);
+		snd_soc_component_update_bits(component, WSA881X_BOOST_PRESET_OUT1, 0xF0, 0x00);
+		snd_soc_component_update_bits(component, WSA881X_BOOST_ZX_CTL, 0x20, 0x00);
+		snd_soc_component_update_bits(component, WSA881X_BOOST_EN_CTL, 0x80, 0x80);
+		//Pico-Audio End: AUDIO_F0028
+	}
 	else
 		snd_soc_component_update_bits(component, WSA881X_BOOST_EN_CTL,
 				0x80, 0x00);

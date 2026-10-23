@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note */
 /*
  * Copyright (c) 2016-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef __UAPI_LINUX_CAM_REQ_MGR_H
@@ -31,6 +34,13 @@
 #define CAM_OIS_DEVICE_TYPE       (CAM_DEVICE_TYPE_BASE + 13)
 #define CAM_CUSTOM_DEVICE_TYPE    (CAM_DEVICE_TYPE_BASE + 14)
 
+#ifdef __CAMERA_EDITOR__
+#define CAM_QUICK_BRIDGE_DEVICE_TYPE    (CAM_CUSTOM_DEVICE_TYPE + 1)
+#define CAM_VIRTUAL_DEVICE_TYPE    		(CAM_CUSTOM_DEVICE_TYPE + 2)
+#endif
+
+#define CAM_CUSTOM_DEVICE_MCU_CTRL_TYPE    (CAM_CUSTOM_DEVICE_TYPE + 3)
+
 /* cam_req_mgr hdl info */
 #define CAM_REQ_MGR_HDL_IDX_POS           8
 #define CAM_REQ_MGR_HDL_IDX_MASK          ((1 << CAM_REQ_MGR_HDL_IDX_POS) - 1)
@@ -42,7 +52,11 @@
  */
 #define CAM_REQ_MGR_MAX_HANDLES           64
 #define CAM_REQ_MGR_MAX_HANDLES_V2        128
+#ifdef __CAMERA_EDITOR__
+#define MAX_LINKS_PER_SESSION             4
+#else
 #define MAX_LINKS_PER_SESSION             2
+#endif
 
 /* V4L event type which user space will subscribe to */
 #define V4L_EVENT_CAM_REQ_MGR_EVENT       (V4L2_EVENT_PRIVATE_START + 0)
@@ -53,6 +67,10 @@
 #define V4L_EVENT_CAM_REQ_MGR_SOF_BOOT_TS    2
 #define V4L_EVENT_CAM_REQ_MGR_CUSTOM_EVT     3
 
+#ifdef __CAMERA_EDITOR__
+#define V4L_EVENT_CAM_REQ_SYNC_V4L_EVENT_CB_TRIG 4
+#define V4L_EVENT_CAM_REQ_SYNC_EVENT	    (V4L_EVENT_CAM_REQ_MGR_EVENT + 1)
+#endif
 /* SOF Event status */
 #define CAM_REQ_MGR_SOF_EVENT_SUCCESS           0
 #define CAM_REQ_MGR_SOF_EVENT_ERROR             1
@@ -265,7 +283,11 @@ struct cam_req_mgr_link_control {
 #define CAM_REQ_MGR_LINK_CONTROL                (CAM_COMMON_OPCODE_MAX + 13)
 #define CAM_REQ_MGR_LINK_V2                     (CAM_COMMON_OPCODE_MAX + 14)
 #define CAM_REQ_MGR_REQUEST_DUMP                (CAM_COMMON_OPCODE_MAX + 15)
-
+#ifdef __CAMERA_EDITOR__
+#define CAM_REQ_MGR_SYNC_CREATE                 (CAM_COMMON_OPCODE_MAX + 16)
+#define CAM_REQ_MGR_SYNC_REGISTER_PAYLOAD       (CAM_COMMON_OPCODE_MAX + 17)
+#define CAM_REQ_MGR_SYNC_DESTROY       			(CAM_COMMON_OPCODE_MAX + 18)
+#endif
 /* end of cam_req_mgr opcodes */
 
 #define CAM_MEM_FLAG_HW_READ_WRITE              (1<<0)

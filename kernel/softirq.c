@@ -6,6 +6,9 @@
  *	Distribute under GPLv2.
  *
  *	Rewritten. Old one was good in 2.2, but in 2.3 it was immoral. --ANK (990903)
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
@@ -26,6 +29,7 @@
 #include <linux/smpboot.h>
 #include <linux/tick.h>
 #include <linux/irq.h>
+#include <linux/delay.h>
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/irq.h>
@@ -203,6 +207,7 @@ EXPORT_SYMBOL(__local_bh_enable_ip);
  * should not be able to lock up the box.
  */
 #define MAX_SOFTIRQ_TIME  msecs_to_jiffies(2)
+#define MAX_SOFTIRQ_TIME_MS 2
 #define MAX_SOFTIRQ_RESTART 10
 
 #ifdef CONFIG_TRACE_IRQFLAGS
@@ -248,9 +253,10 @@ static inline void lockdep_softirq_end(bool in_hardirq) { }
 	deferred;					\
 })
 
+static __u64 vtimer_counter __read_mostly = 19200*MAX_SOFTIRQ_TIME_MS;
 asmlinkage __visible void __softirq_entry __do_softirq(void)
 {
-	unsigned long end = jiffies + MAX_SOFTIRQ_TIME;
+	__u64 end = read_sysreg(cntvct_el0) + vtimer_counter;
 	unsigned long old_flags = current->flags;
 	int max_restart = MAX_SOFTIRQ_RESTART;
 	struct softirq_action *h;
@@ -313,7 +319,7 @@ restart:
 	deferred = softirq_deferred_for_rt(pending);
 
 	if (pending) {
-		if (time_before(jiffies, end) && !need_resched() &&
+		if ((read_sysreg(cntvct_el0) < end) && !need_resched() &&
 		    --max_restart)
 			goto restart;
 	}
@@ -739,6 +745,7 @@ static __init int spawn_ksoftirqd(void)
 				  takeover_tasklets);
 	BUG_ON(smpboot_register_percpu_thread(&softirq_threads));
 
+	vtimer_counter = read_sysreg(cntfrq_el0)/1000 * MAX_SOFTIRQ_TIME_MS;
 	return 0;
 }
 early_initcall(spawn_ksoftirqd);

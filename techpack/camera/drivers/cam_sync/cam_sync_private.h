@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2017-2019, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef __CAM_SYNC_PRIVATE_H__
@@ -180,6 +183,10 @@ struct cam_signalable_info {
  */
 struct sync_device {
 	struct video_device *vdev;
+#ifdef __CAMERA_EDITOR__
+	/*added by liubo@pico 20221128, add pico bridge*/
+	void *cam_device_hub_private;
+#endif
 	struct v4l2_device v4l2_dev;
 	struct sync_table_row sync_table[CAM_SYNC_MAX_OBJS];
 	spinlock_t row_spinlocks[CAM_SYNC_MAX_OBJS];

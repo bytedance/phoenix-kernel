@@ -12,6 +12,9 @@
  *  Zone balancing, Kanoj Sarcar, SGI, Jan 2000
  *  Per cpu hot/cold page lists, bulk allocation, Martin J. Bligh, Sept 2002
  *          (lots of bits borrowed from Ingo Molnar & Andrew Morton)
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/stddef.h>
@@ -73,6 +76,11 @@
 #include <asm/tlbflush.h>
 #include <asm/div64.h>
 #include "internal.h"
+
+#ifdef CONFIG_BSP_KMEMIND
+#include <linux/sched/clock.h>
+#include "../drivers/bytedance/kmem_indicators.h"
+#endif
 
 /* prevent >1 _updater_ of zone percpu pageset ->high and ->batch fields */
 static DEFINE_MUTEX(pcp_batch_high_lock);
@@ -2246,7 +2254,7 @@ static bool boost_eligible(struct zone *z)
 	 * is so low, kswapd in normal mode should help.
 	 */
 
-	if (reclaim_eligible < threshold && free_pages < threshold)
+	if (reclaim_eligible < threshold)
 		return false;
 
 	return true;
@@ -3897,17 +3905,30 @@ __alloc_pages_direct_compact(gfp_t gfp_mask, unsigned int order,
 	struct page *page = NULL;
 	unsigned long pflags;
 	unsigned int noreclaim_flag;
+#ifdef CONFIG_BSP_KMEMIND
+	u64 t1, t2;
+#endif
 
 	if (!order)
 		return NULL;
 
 	psi_memstall_enter(&pflags);
+#ifdef CONFIG_BSP_KMEMIND
+	if (kmemind_on)
+		t1 = sched_clock();
+#endif
 	noreclaim_flag = memalloc_noreclaim_save();
 
 	*compact_result = try_to_compact_pages(gfp_mask, order, alloc_flags, ac,
 								prio, &page);
 
 	memalloc_noreclaim_restore(noreclaim_flag);
+#ifdef CONFIG_BSP_KMEMIND
+	if (kmemind_on) {
+		t2 = sched_clock();
+		classify_type(KMEMIND_DIRECT_COMPACT, t2-t1);
+	}
+#endif
 	psi_memstall_leave(&pflags);
 
 	/*
@@ -4154,12 +4175,19 @@ __perform_reclaim(gfp_t gfp_mask, unsigned int order,
 	int progress;
 	unsigned int noreclaim_flag;
 	unsigned long pflags;
+#ifdef CONFIG_BSP_KMEMIND
+	u64 t1, t2;
+#endif
 
 	cond_resched();
 
 	/* We now go into synchronous reclaim */
 	cpuset_memory_pressure_bump();
 	psi_memstall_enter(&pflags);
+#ifdef CONFIG_BSP_KMEMIND
+	if (kmemind_on)
+		t1 = sched_clock();
+#endif
 	fs_reclaim_acquire(gfp_mask);
 	noreclaim_flag = memalloc_noreclaim_save();
 	reclaim_state.reclaimed_slab = 0;
@@ -4171,6 +4199,12 @@ __perform_reclaim(gfp_t gfp_mask, unsigned int order,
 	current->reclaim_state = NULL;
 	memalloc_noreclaim_restore(noreclaim_flag);
 	fs_reclaim_release(gfp_mask);
+#ifdef CONFIG_BSP_KMEMIND
+	if (kmemind_on) {
+		t2 = sched_clock();
+		classify_type(KMEMIND_DIRECT_RECLAIM, t2-t1);
+	}
+#endif
 	psi_memstall_leave(&pflags);
 
 	cond_resched();
@@ -4694,6 +4728,14 @@ nopage:
 		goto retry;
 	}
 fail:
+#ifdef CONFIG_BSP_KMEMIND
+	if (kmemind_on) {
+		kmemind.pgallocfail.cnt++;
+		kmemind.pgallocfail.order_bitmap |= 1<<order;
+		kmemind.pgallocfail.last_fail_gpf = gfp_mask;
+		memcpy(kmemind.pgallocfail.last_fail_comm, current->comm, TASK_COMM_LEN);
+	}
+#endif
 	warn_alloc(gfp_mask, ac->nodemask,
 			"page allocation failure: order:%u", order);
 got_pg:

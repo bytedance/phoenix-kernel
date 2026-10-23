@@ -6,6 +6,9 @@
  *
  * Authors: Felipe Balbi <balbi@ti.com>,
  *	    Sebastian Andrzej Siewior <bigeasy@linutronix.de>
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef __DRIVERS_USB_DWC3_CORE_H
@@ -28,6 +31,7 @@
 #include <linux/ulpi/interface.h>
 
 #include <linux/phy/phy.h>
+#include <linux/kthread.h>
 
 #define DWC3_MSG_MAX	500
 
@@ -1362,6 +1366,9 @@ struct dwc3 {
 	u32			gen2_tx_de_emph2;
 	u32			gen2_tx_de_emph3;
 	ktime_t			last_run_stop;
+	struct kthread_worker   worker;
+	struct task_struct      *worker_thread;
+	struct kthread_work     bh_kwork;
 };
 
 #define INCRX_BURST_MODE 0

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2002,2007-2021, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <asm/cacheflush.h>
@@ -9,8 +12,15 @@
 #include <soc/qcom/scm.h>
 #include <soc/qcom/secure_buffer.h>
 
+#ifdef CONFIG_GRAPHIC_SWAP
+#include <linux/kgsl_swap.h>
+#endif
+
 #include "kgsl_device.h"
 #include "kgsl_sharedmem.h"
+
+#define KGSL_ONLINE_TAP_ENABLED
+#include "kgsl_online_tap.h"
 
 /*
  * The user can set this from debugfs to force failed memory allocations to
@@ -119,6 +129,10 @@ struct mem_entry_stats {
 		mem_entry_max_show), \
 }
 
+#if FEAT_EGL_STATISTIC
+int composite[KGSL_COMPOSITE_MAX];
+#endif
+
 static void kgsl_cma_unlock_secure(struct kgsl_memdesc *memdesc);
 
 static uint64_t imported_mem_account(struct kgsl_process_private *priv,
@@ -127,13 +141,20 @@ static uint64_t imported_mem_account(struct kgsl_process_private *priv,
 	struct kgsl_memdesc *m = &entry->memdesc;
 	unsigned int mt = kgsl_memdesc_get_memtype(m);
 	int egl_surface_count = 0, egl_image_count = 0, total_count = 0;
+#if FEAT_EGL_STATISTIC
+	int client_count = 0;
+#endif
 	uint64_t sz = m->size;
 
 	if (kgsl_memdesc_usermem_type(m) != KGSL_MEM_ENTRY_ION)
 		return 0;
 
 	kgsl_get_egl_counts(entry, &egl_surface_count, &egl_image_count,
+#if FEAT_EGL_STATISTIC
+			&total_count, &client_count);
+#else
 			&total_count);
+#endif
 
 	if (mt == KGSL_MEMTYPE_EGL_SURFACE) {
 		do_div(sz, egl_surface_count ?: 1);
@@ -143,6 +164,19 @@ static uint64_t imported_mem_account(struct kgsl_process_private *priv,
 	if (egl_surface_count == 0) {
 		if (total_count == egl_image_count || total_count <= 1) {
 			do_div(sz, total_count ?: 1);
+#if FEAT_EGL_STATISTIC
+		} else {
+			if (client_count) {
+				if (priv->flag & KGSL_FLAG_COMPOSITE)
+					return 0;
+				else
+					do_div(sz, client_count ?: 1);
+			} else {
+				/* no client, compose service occupy all*/
+				do_div(sz, total_count ?: 1);
+			}
+		}
+#else
 		} else if (mt == KGSL_MEMTYPE_OBJECTANY && total_count >= 2) {
 			/* compositor services will typically allocate, import,
 			 * then distribute buffers to clients. with these
@@ -161,6 +195,7 @@ static uint64_t imported_mem_account(struct kgsl_process_private *priv,
 		} else {
 			do_div(sz, total_count ?: 1);
 		}
+#endif
 		return sz;
 	}
 
@@ -210,7 +245,12 @@ static void gpumem_account(struct kgsl_process_private *priv, int type,
 		uint64_t offset;
 		int entry_mapcount;
 
+#ifdef CONFIG_GRAPHIC_SWAP
+		if (entry->pending_free || kgsl_memdesc_usermem_type(m) != type
+				|| atomic_read(&entry->memdesc.swap->swapped))
+#else
 		if (entry->pending_free || kgsl_memdesc_usermem_type(m) != type)
+#endif
 			continue;
 
 		entry_mapcount = atomic_read(&entry->map_count);
@@ -346,22 +386,21 @@ static ssize_t mem_entry_sysfs_show(struct kobject *kobj,
 {
 	struct kgsl_mem_entry_attribute *pattr = to_mem_entry_attr(attr);
 	struct kgsl_process_private *priv;
-	ssize_t ret;
+	ssize_t ret = -EIO;
 
-	/*
-	 * kgsl_process_init_sysfs takes a refcount to the process_private,
-	 * which is put when the kobj is released. This implies that priv will
-	 * not be freed until this function completes, and no further locking
-	 * is needed.
-	 */
 	priv = kobj ? container_of(kobj, struct kgsl_process_private, kobj) :
 			NULL;
 
-	if (priv && pattr->show)
-		ret = pattr->show(priv, pattr->memtype, buf);
-	else
-		ret = -EIO;
+	/* Get refs here, to avoid NULL point of priv in the ->show() */
+	if (!kgsl_process_private_get(priv))
+		goto skip;
 
+	if (pattr->show)
+		ret = pattr->show(priv, pattr->memtype, buf);
+
+	kgsl_process_private_put(priv);
+
+skip:
 	return ret;
 }
 
@@ -445,6 +484,38 @@ void kgsl_process_init_sysfs(struct kgsl_device *device,
 	}
 }
 
+#if FEAT_EGL_STATISTIC
+static ssize_t composite_store(struct device *dev, struct device_attribute *attr,
+		const char *buf, size_t count)
+{
+	struct kgsl_process_private *private = NULL;
+	int tmp[KGSL_COMPOSITE_MAX];
+	int value = 0, i;
+	char *token;
+
+	for (i = 0; i < KGSL_COMPOSITE_MAX; i++) {
+		token = strsep((char **)&buf, ",");
+		if (!token)
+			goto out;
+
+		kstrtoint(token, 10, &value);
+		if (value <= 0)
+			goto out;
+
+		private = kgsl_process_private_find(value);
+		if (private)
+			private->flag |= KGSL_FLAG_COMPOSITE;
+
+		tmp[i] = value;
+		kgsl_process_private_put(private);
+	}
+	for (i = 0; i < KGSL_COMPOSITE_MAX; i++)
+		composite[i] = tmp[i];
+out:
+	return count;
+}
+#endif
+
 static ssize_t memstat_show(struct device *dev,
 			 struct device_attribute *attr, char *buf)
 {
@@ -508,6 +579,9 @@ static DEVICE_ATTR(secure_max, 0444, memstat_show, NULL);
 static DEVICE_ATTR(mapped, 0444, memstat_show, NULL);
 static DEVICE_ATTR(mapped_max, 0444, memstat_show, NULL);
 static DEVICE_ATTR_RW(full_cache_threshold);
+#if FEAT_EGL_STATISTIC
+static DEVICE_ATTR_WO(composite);
+#endif
 
 static const struct attribute *drv_attr_list[] = {
 	&dev_attr_vmalloc.attr,
@@ -521,6 +595,9 @@ static const struct attribute *drv_attr_list[] = {
 	&dev_attr_mapped.attr,
 	&dev_attr_mapped_max.attr,
 	&dev_attr_full_cache_threshold.attr,
+#if FEAT_EGL_STATISTIC
+	&dev_attr_composite.attr,
+#endif
 	NULL,
 };
 
@@ -570,13 +647,15 @@ int kgsl_allocate_user(struct kgsl_device *device,
 
 	return ret;
 }
-
 static int kgsl_page_alloc_vmfault(struct kgsl_memdesc *memdesc,
 				struct vm_area_struct *vma,
 				struct vm_fault *vmf)
 {
 	struct page *page;
 	const unsigned long offset = vmf->address - vma->vm_start;
+	DEFINE_KGSL_TAP_DURATION;
+
+	kgsl_online_tap_begin();
 
 	if (offset >= memdesc->size)
 		return VM_FAULT_SIGBUS;
@@ -587,15 +666,10 @@ static int kgsl_page_alloc_vmfault(struct kgsl_memdesc *memdesc,
 	if (page == ZERO_PAGE(0))
 		return VM_FAULT_SIGSEGV;
 
-	/*
-	 * If this is the first time this page is being mapped into userspace
-	 * then bump the entry's mapsize.
-	 */
-	if (page_mapcount(page) == 0)
-		atomic_long_add(PAGE_SIZE, &memdesc->mapsize);
-
 	get_page(page);
 	vmf->page = page;
+
+	kgsl_online_tap_end(gmem.p_cfault);
 
 	return 0;
 }
@@ -712,10 +786,16 @@ static void kgsl_page_alloc_free(struct kgsl_memdesc *memdesc)
 	}
 
 	/* Free pages using the pages array for non secure paged memory */
-	if (memdesc->pages != NULL)
+    if (memdesc->pages != NULL) {
 		kgsl_pool_free_pages(memdesc->pages, memdesc->page_count);
-	else
+#ifdef CONFIG_GRAPHIC_SWAP
+	} else if (atomic_read(&memdesc->swap->swapped)) {
+        // pages has been released, nothing to do.
+        //kgsl_log("memdesc:%p has released", memdesc);
+#endif
+	} else {
 		kgsl_pool_free_sgt(memdesc->sgt);
+	}
 
 }
 
@@ -1208,6 +1288,19 @@ void kgsl_sharedmem_free(struct kgsl_memdesc *memdesc)
 		kfree(memdesc->sgt);
 		memdesc->sgt = NULL;
 	}
+
+#ifdef CONFIG_GRAPHIC_SWAP
+	/* release swap space */
+	if (memdesc->swap) {
+		// release swp entry has been writing to swapfile
+        if (memdesc->swap->ops && memdesc->swap->ops->release
+                && atomic_read(&memdesc->swap->swapped))
+			memdesc->swap->ops->release(memdesc);
+		kfree(memdesc->swap);
+		memdesc->swap = NULL;
+	}
+#endif
+
 
 	memdesc->page_count = 0;
 	kvfree(memdesc->pages);

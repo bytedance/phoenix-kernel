@@ -3,6 +3,9 @@
  *
  *  Copyright (C) 1991, 1992, 1993, 1994  Linus Torvalds
  *  Swap reorganised 29.12.95, Stephen Tweedie
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/mm.h>
@@ -38,6 +41,10 @@
 #include <linux/export.h>
 #include <linux/swap_slots.h>
 #include <linux/sort.h>
+
+#ifdef CONFIG_GRAPHIC_SWAP
+#include <linux/kgsl_swap.h>
+#endif
 
 #include <asm/pgtable.h>
 #include <asm/tlbflush.h>
@@ -1685,7 +1692,16 @@ int try_to_free_swap(struct page *page)
  * Free the swap entry like above, but also try to
  * free the page cache entry if it is the last user.
  */
+#ifdef CONFIG_GRAPHIC_SWAP
+int free_swap_and_cache_with_usage(swp_entry_t entry, unsigned char usage);
 int free_swap_and_cache(swp_entry_t entry)
+{
+    return free_swap_and_cache_with_usage(entry, 1);
+}
+int free_swap_and_cache_with_usage(swp_entry_t entry, unsigned char usage)
+#else
+int free_swap_and_cache(swp_entry_t entry)
+#endif
 {
 	struct swap_info_struct *p;
 	struct page *page = NULL;
@@ -1696,7 +1712,11 @@ int free_swap_and_cache(swp_entry_t entry)
 
 	p = _swap_info_get(entry);
 	if (p) {
+#ifdef CONFIG_GRAPHIC_SWAP
+		count = __swap_entry_free(p, entry, usage);
+#else
 		count = __swap_entry_free(p, entry, 1);
+#endif
 		if (count == SWAP_HAS_CACHE &&
 		    !swap_page_trans_huge_swapped(p, entry)) {
 			page = find_get_page(swap_address_space(entry),
@@ -2826,21 +2846,42 @@ static int swap_show(struct seq_file *swap, void *v)
 	struct swap_info_struct *si = v;
 	struct file *file;
 	int len;
+#ifdef CONFIG_GRAPHIC_SWAP
+	unsigned int nr_extents = 1;
+	struct list_head *se;
+#endif
 
 	if (si == SEQ_START_TOKEN) {
+#ifdef CONFIG_GRAPHIC_SWAP
+		seq_puts(swap,"Filename\t\t\t\tType\t\tSize\tUsed\tPriority\tNrExtents\n");
+#else
 		seq_puts(swap,"Filename\t\t\t\tType\t\tSize\tUsed\tPriority\n");
+#endif
 		return 0;
 	}
 
+#ifdef CONFIG_GRAPHIC_SWAP
+	list_for_each(se, &si->first_swap_extent.list)
+		nr_extents++;
+#endif
+
 	file = si->swap_file;
 	len = seq_file_path(swap, file, " \t\n\\");
+#ifdef CONFIG_GRAPHIC_SWAP
+	seq_printf(swap, "%*s%s\t%u\t%u\t%d\t\t%u\n",
+#else
 	seq_printf(swap, "%*s%s\t%u\t%u\t%d\n",
+#endif
 			len < 40 ? 40 - len : 1, " ",
 			S_ISBLK(file_inode(file)->i_mode) ?
 				"partition" : "file\t",
 			si->pages << (PAGE_SHIFT - 10),
 			si->inuse_pages << (PAGE_SHIFT - 10),
+#ifdef CONFIG_GRAPHIC_SWAP
+			si->prio, nr_extents);
+#else
 			si->prio);
+#endif
 	return 0;
 }
 
@@ -3305,6 +3346,7 @@ SYSCALL_DEFINE2(swapon, const char __user *, specialfile, int, swap_flags)
 		error = nr_extents;
 		goto bad_swap;
 	}
+
 	/* frontswap enabled? set up bit-per-page map for frontswap */
 	if (IS_ENABLED(CONFIG_FRONTSWAP))
 		frontswap_map = kvcalloc(BITS_TO_LONGS(maxpages),

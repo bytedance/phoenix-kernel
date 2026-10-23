@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+// This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+// affiliates on 2022/10/15
 #ifndef _LINUX_SCHED_H
 #define _LINUX_SCHED_H
 
@@ -30,6 +32,7 @@
 #include <linux/rseq.h>
 
 #include <linux/ktop.h>
+#include <linux/sched_metrics.h>
 
 /* task_struct member predeclarations (sorted alphabetically): */
 struct audit_context;
@@ -373,6 +376,12 @@ struct sched_info {
 	unsigned long long		last_queued;
 
 	struct ktop_info 		ktop;
+
+#ifdef CONFIG_PROC_SCHED_METRICS
+	/* when task is queued and then migrated to other cpus */
+	unsigned long long              migrate_queued_time;
+#endif
+
 #ifdef CONFIG_PROC_KTOP_DEBUG
 	u64				ktop_d_sum_exec;
 	struct list_head		ktop_d_list_entry;
@@ -426,6 +435,9 @@ struct load_weight {
  */
 struct util_est {
 	unsigned int			enqueued;
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	unsigned int			enqueued_cpusetpromotion;
+#endif
 	unsigned int			ewma;
 #define UTIL_EST_WEIGHT_SHIFT		2
 } __attribute__((__aligned__(sizeof(u64))));
@@ -482,6 +494,9 @@ struct sched_avg {
 	unsigned long			load_avg;
 	unsigned long			runnable_load_avg;
 	unsigned long			util_avg;
+#ifdef CONFIG_CPUSET_PROMOTION
+	unsigned long			util_avg_cpusetpromotion;
+#endif
 	struct util_est			util_est;
 } ____cacheline_aligned;
 
@@ -518,6 +533,11 @@ struct sched_statistics {
 	u64				nr_wakeups_affine_attempts;
 	u64				nr_wakeups_passive;
 	u64				nr_wakeups_idle;
+	u64				run_delay_max;
+	u64				run_delay_arrive_max;
+#ifdef CONFIG_PROC_SCHED_METRICS
+	u64				exec_time_histogram[RECORD_NUM];
+#endif
 #endif
 };
 
@@ -555,6 +575,11 @@ struct sched_entity {
 	 * collide with read-mostly values above.
 	 */
 	struct sched_avg		avg;
+#endif
+
+#ifdef CONFIG_CPUSET_PROMOTION
+	int				soft_migrate;
+	int				soft_migrate_state;
 #endif
 };
 
@@ -820,6 +845,9 @@ struct task_struct {
 	unsigned int			rt_priority;
 #ifdef CONFIG_UI_FIRST
 	int8_t ui_priority;
+#endif
+#ifdef CONFIG_CPUSET_PROMOTION
+	int8_t cpuset_promotion;
 #endif
 
 	const struct sched_class	*sched_class;

@@ -1,0 +1,103 @@
+&tlmm{
+	awinic_pinctrl {
+		aw_int_default: aw_int_default {
+			mux {
+				pins = "gpio91";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio91";
+				output-disable;
+			};
+		};
+
+		aw_int_output_low: aw_int_output_low {
+			mux {
+				pins = "gpio91";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio91";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+		aw_int_output_high: aw_int_output_high {
+			mux {
+				pins = "gpio91";
+				function = "gpio";
+			};
+			config {
+				pins = "gpio91";
+				drive-strength = <2>;
+				bias-pull-up;
+			};
+		};
+
+		aw_enp_default: aw_enp_default {
+			mux {
+				pins = "gpio15";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio15";
+				output-disable;
+			};
+		};
+
+		aw_enp_output_low: aw_enp_output_low {
+			mux {
+				pins = "gpio15";
+				function = "gpio";
+			};
+
+			config {
+				pins = "gpio15";
+				drive-strength = <2>;
+				bias-pull-down;
+			};
+		};
+		aw_enp_output_high: aw_enp_output_high {
+			mux {
+				pins = "gpio15";
+				function = "gpio";
+			};
+			config {
+				pins = "gpio15";
+				drive-strength = <2>;
+				bias-pull-up;
+			};
+		};		
+	};
+};
+
+&qupv3_se15_i2c {
+	status = "ok";
+	aw3750x@3e {
+		compatible = "awinic,aw3750x";
+		/* GPIO ctrl voltage on/off */
+		aw3750x_gpio_ctrl = <1>;
+		reg = <0x3e>;   //   i2c slave address
+		limit = <370>;
+		/* outp = <0x0E>; */ /* set voutp to 5.4 v by default */
+		/* outn = <0x0E>; */ /* set voutn to -5.4 v by default */
+		outp = <0x12>;	/* set voutp to 5.8 v by default */
+		outn = <0x12>;	/* set voutn to -5.8 v by default */
+
+		enn-gpio = <&tlmm 91 0>;
+		enp-gpio = <&tlmm 15 0>;
+		pinctrl-names = "aw_enn_default", "aw_enn_output_high",
+				"aw_enn_output_low", "aw_enp_default",
+				"aw_enp_output_high", "aw_enp_output_low";
+		pinctrl-0 = <&aw_int_default>;
+		pinctrl-1 = <&aw_int_output_high>;
+		pinctrl-2 = <&aw_int_output_low>;
+		pinctrl-3 = <&aw_enp_default>;
+		pinctrl-4 = <&aw_enp_output_high>;
+		pinctrl-5 = <&aw_enp_output_low>;
+		status = "okay";
+	};
+};

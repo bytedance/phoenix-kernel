@@ -13,6 +13,9 @@
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
@@ -79,6 +82,7 @@ static inline bool has_target(void)
 
 /* internal prototypes */
 static unsigned int __cpufreq_get(struct cpufreq_policy *policy);
+static unsigned int __cpufreq_get_real(struct cpufreq_policy *policy);
 static int cpufreq_init_governor(struct cpufreq_policy *policy);
 static void cpufreq_exit_governor(struct cpufreq_policy *policy);
 static int cpufreq_start_governor(struct cpufreq_policy *policy);
@@ -725,6 +729,8 @@ static ssize_t store_##file_name					\
 	memcpy(&new_policy, policy, sizeof(*policy));			\
 	new_policy.min = policy->user_policy.min;			\
 	new_policy.max = policy->user_policy.max;			\
+	printk(KERN_DEBUG "%s, pid: %d, comm: %s, policy: %d, freq: %s\n", __func__, \
+				current->tgid, current->comm, policy->cpu, buf); \
 									\
 	ret = sscanf(buf, "%u", &new_policy.object);			\
 	if (ret != 1)							\
@@ -754,6 +760,21 @@ static ssize_t show_cpuinfo_cur_freq(struct cpufreq_policy *policy,
 
 	return sprintf(buf, "<unknown>\n");
 }
+
+/**
+ * show_cpuinfo_cur_freq_real - really current CPU frequency as detected by hardware and dcvsh
+ */
+static ssize_t show_cpuinfo_cur_freq_real(struct cpufreq_policy *policy,
+					char *buf)
+{
+	unsigned int cur_freq_real = __cpufreq_get_real(policy);
+
+	if (cur_freq_real)
+		return sprintf(buf, "%u\n", cur_freq_real);
+
+	return sprintf(buf, "<unknown>\n");
+}
+
 
 /**
  * show_scaling_governor - show the current policy for the specified CPU
@@ -906,6 +927,7 @@ static ssize_t show_bios_limit(struct cpufreq_policy *policy, char *buf)
 }
 
 cpufreq_freq_attr_ro_perm(cpuinfo_cur_freq, 0400);
+cpufreq_freq_attr_ro(cpuinfo_cur_freq_real);
 cpufreq_freq_attr_ro(cpuinfo_min_freq);
 cpufreq_freq_attr_ro(cpuinfo_max_freq);
 cpufreq_freq_attr_ro(cpuinfo_transition_latency);
@@ -1031,6 +1053,11 @@ static int cpufreq_add_dev_interface(struct cpufreq_policy *policy)
 	}
 	if (cpufreq_driver->get) {
 		ret = sysfs_create_file(&policy->kobj, &cpuinfo_cur_freq.attr);
+		if (ret)
+			return ret;
+	}
+	if (cpufreq_driver->get_real) {
+		ret = sysfs_create_file(&policy->kobj, &cpuinfo_cur_freq_real.attr);
 		if (ret)
 			return ret;
 	}
@@ -1589,6 +1616,18 @@ static unsigned int __cpufreq_get(struct cpufreq_policy *policy)
 			schedule_work(&policy->update);
 		}
 	}
+
+	return ret_freq;
+}
+
+static unsigned int __cpufreq_get_real(struct cpufreq_policy *policy)
+{
+	unsigned int ret_freq = 0;
+
+	if (unlikely(policy_is_inactive(policy)) || !cpufreq_driver->get)
+		return ret_freq;
+
+	ret_freq = cpufreq_driver->get_real(policy->cpu);
 
 	return ret_freq;
 }

@@ -33,3 +33,7 @@ config GPU_OVERCLOCK
 	help
 	  This define for gpu overclock
 	  default N.
+
+config KGSL_ONLINE_TAP
+	tristate "GPU online performance monitor"
+	default y

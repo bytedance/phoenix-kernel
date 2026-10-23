@@ -6,6 +6,9 @@
  * Copyright (c) 2009 Rafael J. Wysocki <rjw@sisk.pl>, Novell Inc.
  *
  * This file is released under the GPLv2.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #define pr_fmt(fmt) "PM: " fmt
@@ -351,6 +354,7 @@ static int suspend_prepare(suspend_state_t state)
 {
 	int error, nr_calls = 0;
 
+	pr_info("%s entry \n", __func__);
 	if (!sleep_state_supported(state))
 		return -EPERM;
 

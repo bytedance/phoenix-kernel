@@ -12,6 +12,9 @@
  * This program is distributed in the hope that it would be useful, but
  * WITHOUT ANY WARRANTY; without even the implied warranty of
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/export.h>
@@ -180,9 +183,15 @@ static void freezer_attach(struct cgroup_taskset *tset)
 		struct freezer *freezer = css_freezer(new_css);
 
 		if (!(freezer->state & CGROUP_FREEZING)) {
+#ifdef CONFIG_GRAPHIC_SWAP
+			freeze_notify(task, false);
+#endif
 			__thaw_task(task);
 		} else {
 			freeze_task(task);
+#ifdef CONFIG_GRAPHIC_SWAP
+			freeze_notify(task, true);
+#endif
 			/* clear FROZEN and propagate upwards */
 			while (freezer && (freezer->state & CGROUP_FROZEN)) {
 				freezer->state &= ~CGROUP_FROZEN;
@@ -222,8 +231,16 @@ static void freezer_fork(struct task_struct *task)
 	rcu_read_lock();
 
 	freezer = task_freezer(task);
+#ifdef CONFIG_GRAPHIC_SWAP
+	if (freezer->state & CGROUP_FREEZING) {
+#else
 	if (freezer->state & CGROUP_FREEZING)
+#endif
 		freeze_task(task);
+#ifdef CONFIG_GRAPHIC_SWAP
+		freeze_notify(task, true);
+    }
+#endif
 
 	rcu_read_unlock();
 	mutex_unlock(&freezer_mutex);
@@ -325,8 +342,16 @@ static void freeze_cgroup(struct freezer *freezer)
 	struct task_struct *task;
 
 	css_task_iter_start(&freezer->css, 0, &it);
+#ifdef CONFIG_GRAPHIC_SWAP
+	while ((task = css_task_iter_next(&it))) {
+#else
 	while ((task = css_task_iter_next(&it)))
+#endif
 		freeze_task(task);
+#ifdef CONFIG_GRAPHIC_SWAP
+		freeze_notify(task, true);
+    }
+#endif
 	css_task_iter_end(&it);
 }
 
@@ -336,8 +361,16 @@ static void unfreeze_cgroup(struct freezer *freezer)
 	struct task_struct *task;
 
 	css_task_iter_start(&freezer->css, 0, &it);
+#ifdef CONFIG_GRAPHIC_SWAP
+	while ((task = css_task_iter_next(&it))) {
+		freeze_notify(task, false);
+#else
 	while ((task = css_task_iter_next(&it)))
+#endif
 		__thaw_task(task);
+#ifdef CONFIG_GRAPHIC_SWAP
+    }
+#endif
 	css_task_iter_end(&it);
 }
 

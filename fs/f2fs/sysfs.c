@@ -5,6 +5,9 @@
  * Copyright (c) 2012 Samsung Electronics Co., Ltd.
  *             http://www.samsung.com/
  * Copyright (c) 2017 Chao Yu <chao@kernel.org>
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #include <linux/compiler.h>
 #include <linux/proc_fs.h>
@@ -66,6 +69,13 @@ static ssize_t dirty_segments_show(struct f2fs_attr *a,
 {
 	return snprintf(buf, PAGE_SIZE, "%llu\n",
 		(unsigned long long)(dirty_segments(sbi)));
+}
+
+static ssize_t free_segments_show(struct f2fs_attr *a,
+		struct f2fs_sb_info *sbi, char *buf)
+{
+	return sprintf(buf, "%llu\n",
+		(unsigned long long)(free_segments(sbi)));
 }
 
 static ssize_t lifetime_write_kbytes_show(struct f2fs_attr *a,
@@ -227,8 +237,14 @@ out:
 #endif
 	if (a->struct_type == RESERVED_BLOCKS) {
 		spin_lock(&sbi->stat_lock);
-		if (t > (unsigned long)(sbi->user_block_count -
-				F2FS_OPTION(sbi).root_reserved_blocks)) {
+#ifdef CONFIG_F2FS_RESERVE_CORE_FILES
+        if (t > (unsigned long)(sbi->user_block_count -
+                                F2FS_OPTION(sbi).root_reserved_blocks -
+                                sbi->core_files_reserved_blocks)) {
+#else
+        if (t > (unsigned long)(sbi->user_block_count -
+                                F2FS_OPTION(sbi).root_reserved_blocks)) {
+#endif
 			spin_unlock(&sbi->stat_lock);
 			return -EINVAL;
 		}
@@ -287,7 +303,16 @@ out:
 			f2fs_reset_iostat(sbi);
 		return count;
 	}
-
+#ifdef CONFIG_F2FS_RESERVE_CORE_FILES
+    if (!strcmp(a->attr.name, "core_files_reserved_blocks")) {
+        if (t < 0 || t > 262144) // max 1GB 
+            return -EINVAL;
+        spin_lock(&sbi->stat_lock);
+        sbi->core_files_reserved_blocks = (unsigned int)t;
+        spin_unlock(&sbi->stat_lock);
+        return count;
+    }
+#endif
 	*ui = (unsigned int)t;
 
 	return count;
@@ -436,7 +461,11 @@ F2FS_RW_ATTR(F2FS_SBI, f2fs_super_block, extension_list, extension_list);
 F2FS_RW_ATTR(FAULT_INFO_RATE, f2fs_fault_info, inject_rate, inject_rate);
 F2FS_RW_ATTR(FAULT_INFO_TYPE, f2fs_fault_info, inject_type, inject_type);
 #endif
+#ifdef CONFIG_F2FS_RESERVE_CORE_FILES
+F2FS_RW_ATTR(F2FS_SBI, f2fs_sb_info, core_files_reserved_blocks, core_files_reserved_blocks);
+#endif
 F2FS_GENERAL_RO_ATTR(dirty_segments);
+F2FS_GENERAL_RO_ATTR(free_segments);
 F2FS_GENERAL_RO_ATTR(lifetime_write_kbytes);
 F2FS_GENERAL_RO_ATTR(features);
 F2FS_GENERAL_RO_ATTR(current_reserved_blocks);
@@ -495,10 +524,14 @@ static struct attribute *f2fs_attrs[] = {
 	ATTR_LIST(inject_type),
 #endif
 	ATTR_LIST(dirty_segments),
+	ATTR_LIST(free_segments),
 	ATTR_LIST(lifetime_write_kbytes),
 	ATTR_LIST(features),
 	ATTR_LIST(reserved_blocks),
 	ATTR_LIST(current_reserved_blocks),
+#ifdef CONFIG_F2FS_RESERVE_CORE_FILES
+	ATTR_LIST(core_files_reserved_blocks),
+#endif
 	NULL,
 };
 

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2012-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/file.h>
@@ -131,7 +134,7 @@ static int _add_fence_event(struct kgsl_device *device,
 	event->timestamp = timestamp;
 
 	ret = kgsl_add_event(device, &context->events, timestamp,
-		kgsl_sync_fence_event_cb, event);
+		kgsl_sync_fence_event_cb, event, true);
 
 	if (ret) {
 		kgsl_context_put(context);
@@ -510,22 +513,7 @@ void kgsl_sync_fence_async_cancel(struct kgsl_sync_fence_cb *kcb)
 	kfree(kcb);
 }
 
-struct kgsl_syncsource {
-	struct kref refcount;
-	char name[32];
-	int id;
-	struct kgsl_process_private *private;
-	struct list_head child_list_head;
-	spinlock_t lock;
-};
-
-struct kgsl_syncsource_fence {
-	struct dma_fence fence;
-	struct kgsl_syncsource *parent;
-	struct list_head child_list;
-};
-
-static const struct dma_fence_ops kgsl_syncsource_fence_ops;
+struct dma_fence_ops kgsl_syncsource_fence_ops;
 
 long kgsl_ioctl_syncsource_create(struct kgsl_device_private *dev_priv,
 					unsigned int cmd, void *data)
@@ -731,7 +719,7 @@ out:
 	return ret;
 }
 
-static int kgsl_syncsource_signal(struct kgsl_syncsource *syncsource,
+int kgsl_syncsource_signal(struct kgsl_syncsource *syncsource,
 					struct dma_fence *fence)
 {
 	struct kgsl_syncsource_fence *sfence, *next;
@@ -852,7 +840,7 @@ static void kgsl_syncsource_fence_value_str(struct dma_fence *fence,
 	snprintf(str, size, "%llu", fence->context);
 }
 
-static const struct dma_fence_ops kgsl_syncsource_fence_ops = {
+struct dma_fence_ops kgsl_syncsource_fence_ops = {
 	.get_driver_name = kgsl_syncsource_driver_name,
 	.get_timeline_name = kgsl_syncsource_get_timeline_name,
 	.enable_signaling = kgsl_syncsource_enable_signaling,

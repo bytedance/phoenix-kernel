@@ -735,4 +735,3 @@ module_exit(hwinfo_exit);
 MODULE_AUTHOR("bsp-system");
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("Product Hardward Info Exposure");
-

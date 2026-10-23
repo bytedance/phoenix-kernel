@@ -16,6 +16,9 @@
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
  * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for
  * more details.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/slab.h>
@@ -169,7 +172,53 @@ int dma_fence_signal(struct dma_fence *fence)
 	}
 	return 0;
 }
+
 EXPORT_SYMBOL(dma_fence_signal);
+
+extern bool irq_work_debug_print_stack_done;
+extern __always_inline void irq_work_debug_print_stack(void);
+int dma_fence_signal__D(struct dma_fence *fence)
+{
+	unsigned long flags;
+	volatile unsigned long flags_saved;
+
+	if (!fence)
+		return -EINVAL;
+
+	if (test_and_set_bit(DMA_FENCE_FLAG_SIGNALED_BIT, &fence->flags))
+		return -EINVAL;
+
+	fence->timestamp = ktime_get();
+	set_bit(DMA_FENCE_FLAG_TIMESTAMP_BIT, &fence->flags);
+	trace_dma_fence_signaled(fence);
+
+	if (test_bit(DMA_FENCE_FLAG_ENABLE_SIGNAL_BIT, &fence->flags)) {
+		struct dma_fence_cb *cur, *tmp;
+
+		if (unlikely(!irqs_disabled())) {
+			irq_work_debug_print_stack();
+			pr_err("%s(): fatal error: irq enabled before call func\n", __func__);
+		}
+
+		spin_lock_irqsave(fence->lock, flags);
+		flags_saved = flags;
+		list_for_each_entry_safe(cur, tmp, &fence->cb_list, node) {
+			list_del_init(&cur->node);
+			cur->func(fence, cur);
+			if (flags != flags_saved) {
+				irq_work_debug_print_stack();
+				pr_err("%s(): fatal error: irq flags changed after call %ps, flags = %lu, flags_saved= %lu\n", __func__, cur->func, flags, flags_saved);
+			}
+		}
+		spin_unlock_irqrestore(fence->lock, flags);
+
+		if (unlikely(!irqs_disabled())) {
+			irq_work_debug_print_stack();
+			pr_err("%s(): fatal error: irq enabled after call func, flags = %lu\n", __func__, flags);
+		}
+	}
+	return 0;
+}
 
 /**
  * dma_fence_wait_timeout - sleep until the fence gets signaled
@@ -229,6 +278,32 @@ void dma_fence_release(struct kref *kref)
 	else
 		dma_fence_free(fence);
 }
+void dma_fence_release__D(struct kref *kref)
+{
+	struct dma_fence *fence =
+		container_of(kref, struct dma_fence, refcount);
+
+	trace_dma_fence_destroy(fence);
+
+	/* Failed to signal before release, could be a refcounting issue */
+	WARN_ON(!list_empty(&fence->cb_list));
+
+	if (fence->ops->release) {
+		fence->ops->release(fence);
+		if (unlikely(!irqs_disabled())) {
+			irq_work_debug_print_stack();
+			pr_err("%s(): fatal error: release: %ps enabled irq\n", __func__, fence->ops->release);
+		}
+	}
+	else {
+		dma_fence_free(fence);
+		if (unlikely(!irqs_disabled())) {
+			irq_work_debug_print_stack();
+			pr_err("%s(): fatal error: dma_fence_free enabled irq\n", __func__);
+		}
+	}
+}
+
 EXPORT_SYMBOL(dma_fence_release);
 
 /**

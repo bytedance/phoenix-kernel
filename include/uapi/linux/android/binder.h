@@ -16,6 +16,9 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
  *
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef _UAPI_LINUX_BINDER_H
@@ -265,7 +268,14 @@ struct binder_node_info_for_ref {
 	__u32            reserved2;
 	__u32            reserved3;
 };
-
+//Smt: [FEAT_ASYNC_BINDER_BUFFER_OPTIMIZE] {@
+#define BINDER_REMOTE_PIDS_MAX_COUNT 10
+struct binder_remote_pids {
+    int pid[BINDER_REMOTE_PIDS_MAX_COUNT];
+    int count;
+    int request_pid;
+};
+//@}
 #define BINDER_WRITE_READ		_IOWR('b', 1, struct binder_write_read)
 #define BINDER_SET_IDLE_TIMEOUT		_IOW('b', 3, __s64)
 #define BINDER_SET_MAX_THREADS		_IOW('b', 5, __u32)
@@ -276,7 +286,15 @@ struct binder_node_info_for_ref {
 #define BINDER_GET_NODE_DEBUG_INFO	_IOWR('b', 11, struct binder_node_debug_info)
 #define BINDER_GET_NODE_INFO_FOR_REF	_IOWR('b', 12, struct binder_node_info_for_ref)
 #define BINDER_SET_CONTEXT_MGR_EXT	_IOW('b', 13, struct flat_binder_object)
+//Smt: [FEAT_ASYNC_BINDER_BUFFER_OPTIMIZE] {@
+#define BINDER_GET_SERVER_PIDS  _IOWR('b', 14, struct binder_remote_pids)
+#define BINDER_GET_CLIENTS_PIDS  _IOWR('b', 15, struct binder_remote_pids)
+//@}
 #define BINDER_FREEZE_PID _IOW('b', 34,  __s32)//Smt: [FEAT_FREEZE]
+#define BINDER_GET_TARGET_SERVER_THREAD_TID _IOR('b', 30, __s32)
+#define BINDER_GET_CALLING_THREAD_ID _IOR('b', 31, __s32) //Smt [FEAT_SMTEX_DEPLOYMENT][FEAT_SYSMONITOR_RENDER][FEAT_SYSMONITOR_SURFACE]
+#define BINDER_GET_ONEWAY_TRANSACT_STAT _IOR('b', 33, __s32) //XR: [FEAT_ONEWAY_BINDER_STAT]
+
 /*
  * NOTE: Two special error codes you should check for when calling
  * in to the driver are:

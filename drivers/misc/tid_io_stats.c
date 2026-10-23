@@ -140,7 +140,7 @@ static ssize_t tid_threshold_activate_write(struct file *file,
 		for (i++; i < tid_record.tid_numbers; i++)
 			tid_record.tid_header[i-1] = tid_record.tid_header[i];
 
-		memset(&tid_record.tid_header[i], 0,
+		memset(&tid_record.tid_header[i-1], 0,
 		       sizeof(struct tid_io_stats_head));
 		tid_record.tid_numbers--;
 

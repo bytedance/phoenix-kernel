@@ -1,15 +1,27 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include "cam_sensor_dev.h"
 #include "cam_req_mgr_dev.h"
 #include "cam_sensor_soc.h"
 #include "cam_sensor_core.h"
+#ifdef __CAMERA_EDITOR__
+#include "cam_quick_submodule.h"
+#endif
 
+#ifdef __CAMERA_EDITOR__
+/*liubo@pico camera, 20230109 changed for release resource when process crashed*/
+long cam_sensor_subdev_ioctl(struct v4l2_subdev *sd,
+	unsigned int cmd, void *arg)
+#else
 static long cam_sensor_subdev_ioctl(struct v4l2_subdev *sd,
 	unsigned int cmd, void *arg)
+#endif
 {
 	int rc = 0;
 	struct cam_sensor_ctrl_t *s_ctrl =
@@ -344,7 +356,11 @@ static int32_t cam_sensor_driver_platform_probe(
 		rc = -ENOMEM;
 		goto unreg_subdev;
 	}
-
+#ifdef __CAMERA_EDITOR__
+	rc = cam_quick_register_virtual_device(s_ctrl->soc_info.index);
+	if (rc)
+		goto unreg_subdev;
+#endif
 	INIT_LIST_HEAD(&(s_ctrl->i2c_data.init_settings.list_head));
 	INIT_LIST_HEAD(&(s_ctrl->i2c_data.config_settings.list_head));
 	INIT_LIST_HEAD(&(s_ctrl->i2c_data.streamon_settings.list_head));

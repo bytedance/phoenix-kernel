@@ -4,6 +4,9 @@
  *
  * Copyright (c) 2012 Samsung Electronics Co., Ltd.
  *             http://www.samsung.com/
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #include <linux/module.h>
 #include <linux/init.h>
@@ -1255,9 +1258,15 @@ static int f2fs_statfs(struct dentry *dentry, struct kstatfs *buf)
 		buf->f_bfree -= sbi->unusable_block_count;
 	spin_unlock(&sbi->stat_lock);
 
+#ifdef CONFIG_F2FS_RESERVE_CORE_FILES
+    if (buf->f_bfree > F2FS_OPTION(sbi).root_reserved_blocks + sbi->core_files_reserved_blocks)
+        buf->f_bavail = buf->f_bfree -
+            F2FS_OPTION(sbi).root_reserved_blocks - sbi->core_files_reserved_blocks;
+#else
 	if (buf->f_bfree > F2FS_OPTION(sbi).root_reserved_blocks)
 		buf->f_bavail = buf->f_bfree -
 				F2FS_OPTION(sbi).root_reserved_blocks;
+#endif
 	else
 		buf->f_bavail = 0;
 
@@ -3312,7 +3321,9 @@ try_onemore:
 	sbi->reserved_blocks = 0;
 	sbi->current_reserved_blocks = 0;
 	limit_reserve_root(sbi);
-
+#ifdef CONFIG_F2FS_RESERVE_CORE_FILES
+	sbi->core_files_reserved_blocks = 0;
+#endif
 	for (i = 0; i < NR_INODE_TYPE; i++) {
 		INIT_LIST_HEAD(&sbi->inode_list[i]);
 		spin_lock_init(&sbi->inode_lock[i]);

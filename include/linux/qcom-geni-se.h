@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note */
 /*
  * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef _LINUX_QCOM_GENI_SE
@@ -70,6 +73,8 @@ struct se_geni_rsc {
 	struct pinctrl *geni_pinctrl;
 	struct pinctrl_state *geni_gpio_active;
 	struct pinctrl_state *geni_gpio_sleep;
+	struct pinctrl_state *station_boot_default;
+	struct pinctrl_state *station_boot_low;
 	int	clk_freq_out;
 	unsigned int num_clk_levels;
 	unsigned long *clk_perf_tbl;
@@ -78,7 +83,8 @@ struct se_geni_rsc {
 #define PINCTRL_DEFAULT	"default"
 #define PINCTRL_ACTIVE	"active"
 #define PINCTRL_SLEEP	"sleep"
-
+#define PINCTRL_STATION_BOOT_DEFAULT	"boot_default"
+#define PINCTRL_STATION_BOOT_LOW	"boot_low"
 #define KHz(freq) (1000 * (freq))
 
 /* Common SE registers */

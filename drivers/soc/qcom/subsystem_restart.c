@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2011-2019, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #define pr_fmt(fmt) "subsys-restart: %s(): " fmt, __func__
@@ -343,6 +346,22 @@ static ssize_t system_debug_store(struct device *dev,
 	return orig_count;
 }
 static DEVICE_ATTR_RW(system_debug);
+
+// Pico-Audio start: AUDIO_F0022: Adding adsp ssr interface
+int subsys_set_restart_level(struct subsys_device *dev, int reset_level)
+{
+	if (!dev) {
+		pr_err("subsys_set_restart_level() dev is NULL\n");
+		return -ENODEV;
+	}
+
+	if (reset_level < RESET_LEVEL_MAX)
+		dev->restart_level = reset_level;
+
+	return 0;
+}
+EXPORT_SYMBOL(subsys_set_restart_level);
+// Pico-Audio end: AUDIO_F0022
 
 int subsys_get_restart_level(struct subsys_device *dev)
 {

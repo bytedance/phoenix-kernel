@@ -14,6 +14,9 @@
  * PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
  * TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
  * PERFORMANCE OF THIS SOFTWARE.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 /**
@@ -163,6 +166,9 @@
 #include "wlan_if_mgr_public_struct.h"
 #include "wlan_wfa_ucfg_api.h"
 #include "wlan_roam_debug.h"
+#ifdef CONFIG_BSP_TRACE
+#include <net/wlan_tracepoint.h>
+#endif
 
 #define g_mode_rates_size (12)
 #define a_mode_rates_size (8)
@@ -21210,6 +21216,50 @@ wlan_hdd_get_cfg80211_disconnect_reason(struct hdd_adapter *adapter,
 	return ieee80211_reason;
 }
 
+#ifdef CONFIG_BSP_TRACE
+/**
+ * report disconnect info via trace point interface
+*/
+static int
+wlan_disconnect_info_trace_point_update(enum ieee80211_reasoncode ieee80211_reason,
+					enum qca_disconnect_reason_codes qca_disconnect_reason,
+					bool locally_generated)
+{
+	uint64_t diff_ms = 0;
+	uint64_t current_ticks = 0;
+	static uint64_t last_ticks = 0;
+	struct wifi_tp_disconnect_info *tp_disconnect_info;
+
+	tp_disconnect_info = qdf_mem_malloc(sizeof(*tp_disconnect_info));
+	if (!tp_disconnect_info)
+		return -ENOMEM;
+
+	current_ticks = qdf_system_ticks();
+
+	diff_ms = qdf_system_ticks_to_msecs(current_ticks - last_ticks);
+
+	if (diff_ms >= DISCONNECT_INFO_TRACE_POINT_UPDATE_TIMEOUT_MS) {
+		strlcpy(tp_disconnect_info->ieee80211_reason,
+			hdd_ieee80211_reason_code_to_str(ieee80211_reason),
+			MAX_DISCONNECT_REASON_LEN);
+		strlcpy(tp_disconnect_info->qca_disconnect_reason,
+			hdd_qca_reason_to_str(qca_disconnect_reason),
+			MAX_DISCONNECT_REASON_LEN);
+		tp_disconnect_info->locally_generated = locally_generated;
+
+		hdd_nofl_info("wifi trace point: disconnect info update");
+		wifi_trace_point_set((void *)(tp_disconnect_info), sizeof(*tp_disconnect_info),
+				     DISCONNECT_INFO);
+
+		last_ticks = current_ticks;
+	}
+
+	qdf_mem_free(tp_disconnect_info);
+
+	return 0;
+}
+#endif
+
 #if defined(CFG80211_DISCONNECTED_V2) || \
 (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 2, 0))
 void
@@ -21232,6 +21282,11 @@ wlan_hdd_cfg80211_indicate_disconnect(struct hdd_adapter *adapter,
 	cfg80211_disconnected(adapter->dev, ieee80211_reason, disconnect_ies,
 			      disconnect_ies_len, locally_generated,
 			      GFP_KERNEL);
+#ifdef CONFIG_BSP_TRACE
+	wlan_disconnect_info_trace_point_update(ieee80211_reason,
+						adapter->last_disconnect_reason,
+						locally_generated);
+#endif
 }
 #else
 void
@@ -21253,6 +21308,11 @@ wlan_hdd_cfg80211_indicate_disconnect(struct hdd_adapter *adapter,
 		      locally_generated);
 	cfg80211_disconnected(adapter->dev, ieee80211_reason, disconnect_ies,
 			      disconnect_ies_len, GFP_KERNEL);
+#ifdef CONFIG_BSP_TRACE
+	wlan_disconnect_info_trace_point_update(ieee80211_reason,
+						adapter->last_disconnect_reason,
+						locally_generated);
+#endif
 }
 #endif
 

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2015-2021, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #define pr_fmt(fmt)	"[drm:%s:%d] " fmt, __func__, __LINE__
@@ -1028,6 +1031,7 @@ static void _sde_encoder_phys_wb_frame_done_helper(void *arg, bool frame_error)
 {
 	struct sde_encoder_phys_wb *wb_enc = arg;
 	struct sde_encoder_phys *phys_enc = &wb_enc->base;
+	struct sde_hw_wb *hw_wb = wb_enc->hw_wb;
 	u32 event = frame_error ? SDE_ENCODER_FRAME_EVENT_ERROR : 0;
 
 	/* don't notify upper layer for internal commit */
@@ -1050,6 +1054,19 @@ static void _sde_encoder_phys_wb_frame_done_helper(void *arg, bool frame_error)
 		phys_enc->parent_ops.handle_frame_done(phys_enc->parent,
 				phys_enc, event);
 	}
+
+        if (!phys_enc->in_clone_mode &&
+           atomic_read(&phys_enc->pending_kickoff_cnt) == 1) {
+            struct sde_vbif_get_xin_status_params xin_status = {0};
+            xin_status.vbif_idx = hw_wb->caps->vbif_idx;
+            xin_status.xin_id = hw_wb->caps->xin_id;
+            xin_status.clk_ctrl = hw_wb->caps->clk_ctrl;
+            if (sde_vbif_get_xin_status(phys_enc->sde_kms, &xin_status)) {
+                atomic_add_unless(&phys_enc->pending_kickoff_cnt, -1, 0);
+                phys_enc->parent_ops.handle_frame_done(phys_enc->parent,
+                phys_enc, event);
+            }
+        }
 
 	if (!phys_enc->in_clone_mode && phys_enc->parent_ops.handle_vblank_virt)
 		phys_enc->parent_ops.handle_vblank_virt(phys_enc->parent,
@@ -1637,7 +1654,8 @@ static void sde_encoder_phys_wb_disable(struct sde_encoder_phys *phys_enc)
 	 * sequence is executed.
 	 */
 	if (hw_wb->catalog->has_3d_merge_reset) {
-		sde_encoder_helper_phys_disable(phys_enc, wb_enc);
+		_sde_encoder_phys_wb_wait_for_idle(phys_enc, true);
+	        sde_encoder_helper_phys_disable(phys_enc, wb_enc);
 		goto exit;
 	}
 

@@ -14,6 +14,9 @@
  * PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
  * TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
  * PERFORMANCE OF THIS SOFTWARE.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 /**
@@ -1090,6 +1093,9 @@ hdd_link_layer_process_radio_stats(struct hdd_adapter *adapter,
 {
 	int i, nr;
 	struct wifi_radio_stats *radio_stat_save = radio_stat;
+	struct hdd_station_ctx *sta_ctx = WLAN_HDD_GET_STATION_CTX_PTR(adapter);
+	struct wifi_channel_stats * channel_stats;
+	bool channel_exist = false;;
 
 	/*
 	 * There is no need for wlan_hdd_validate_context here. This is a NB
@@ -1122,11 +1128,30 @@ hdd_link_layer_process_radio_stats(struct hdd_adapter *adapter,
 	}
 
 	radio_stat = radio_stat_save;
+
+	//PICO: fw_feature[13310389] wifi linklayer quality info statistic {@
 	for (nr = 0; nr < num_radio; nr++) {
-		hdd_llstats_post_radio_stats(adapter, more_data,
-					     radio_stat, num_radio);
+		if (sta_ctx->conn_info.conn_state == eConnectionState_Associated) {
+			for (i = 0; i < radio_stat->num_channels; i++) {
+				channel_stats = (struct wifi_channel_stats *) ((uint8_t *)
+					radio_stat->channels + (i * sizeof(struct wifi_channel_stats)));
+				if (channel_stats->channel.center_freq == sta_ctx->conn_info.chan_freq) {
+					channel_exist = true;
+					break;
+				}
+			}
+			if (channel_exist || nr == (num_radio - 1)) {
+				hdd_llstats_post_radio_stats(adapter, more_data,
+							 radio_stat, 1);
+				break;
+			}
+		} else {
+			hdd_llstats_post_radio_stats(adapter, more_data,
+						 radio_stat, num_radio);
+		}
 		radio_stat++;
 	}
+	//@}
 
 	hdd_exit();
 }

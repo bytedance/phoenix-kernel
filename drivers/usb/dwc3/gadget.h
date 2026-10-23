@@ -6,6 +6,9 @@
  *
  * Authors: Felipe Balbi <balbi@ti.com>,
  *	    Sebastian Andrzej Siewior <bigeasy@linutronix.de>
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef __DRIVERS_USB_DWC3_GADGET_H
@@ -54,6 +57,7 @@ struct dwc3;
 
 irqreturn_t dwc3_interrupt(int irq, void *_dwc);
 void dwc3_bh_work(struct work_struct *w);
+void dwc3_bh_kwork(struct kthread_work *w);
 /**
  * next_request - gets the next request on the given list
  * @list: the request list to operate on

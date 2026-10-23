@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+// This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+// affiliates on 2022/10/15
 #ifndef _LINUX_FS_H
 #define _LINUX_FS_H
 
@@ -582,6 +584,9 @@ is_uncached_acl(struct posix_acl *acl)
 #define IOP_NOFOLLOW	0x0004
 #define IOP_XATTR	0x0008
 #define IOP_DEFAULT_READLINK	0x0010
+#ifdef CONFIG_F2FS_RESERVE_CORE_FILES
+#define IOP_CORE_FILE 0x0020
+#endif
 
 struct fsnotify_mark_connector;
 

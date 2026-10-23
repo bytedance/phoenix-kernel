@@ -18,4 +18,9 @@ msm-cvp-objs := msm_v4l2_cvp.o \
 				msm_cvp_clocks.o \
 				msm_cvp_dsp.o
 
+# Pico added to separate camera origin code and oem code
+KBUILD_CFLAGS   += -D__CAMERA_EDITOR__
+KBUILD_AFLAGS   += -D__CAMERA_EDITOR__
+KBUILD_CPPFLAGS += -D__CAMERA_EDITOR__
+
 obj-$(CONFIG_MSM_CVP_V4L2) := msm-cvp.o

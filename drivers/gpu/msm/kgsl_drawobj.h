@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2016-2019, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef __KGSL_DRAWOBJ_H
@@ -37,6 +40,7 @@ struct kgsl_drawobj {
 	uint32_t timestamp;
 	unsigned long flags;
 	struct kref refcount;
+	struct work_struct work;
 };
 
 /**
@@ -63,6 +67,11 @@ struct kgsl_drawobj {
  * buffer
  * @submit_ticks: Variable to hold ticks at the time of
  *     command obj submit.
+ * @queue_ktime: the ktime of the cmdobj queued
+ * @submit_ktime: the ktime of the cmdobj submitted
+ * @offgpu_start: start ticks ticks of cmdobj off the gpu
+ * @offgpu_total: totoal ticks of cmdobj off the gpu
+ * ＠offgpu: if the cmdobj is sched out
 
  */
 struct kgsl_drawobj_cmd {
@@ -78,6 +87,11 @@ struct kgsl_drawobj_cmd {
 	uint64_t profiling_buffer_gpuaddr;
 	unsigned int profile_index;
 	uint64_t submit_ticks;
+	uint64_t queue_ktime;
+	uint64_t submit_ktime;
+	uint64_t offgpu_start;
+	uint64_t offgpu_total;
+	bool offgpu;
 };
 
 /**
@@ -218,6 +232,7 @@ void kgsl_dump_syncpoints(struct kgsl_device *device,
 void kgsl_drawobj_destroy(struct kgsl_drawobj *drawobj);
 
 void kgsl_drawobj_destroy_object(struct kref *kref);
+void kgsl_drawobj_destroy_object_defer(struct kref *kref);
 
 static inline bool kgsl_drawobj_events_pending(
 		struct kgsl_drawobj_sync *syncobj)

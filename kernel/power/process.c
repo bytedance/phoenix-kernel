@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
+// This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+// affiliates on 2022/10/15
 /*
  * drivers/power/process.c - Functions for starting/stopping processes on 
  *                           suspend transitions.
@@ -135,9 +137,12 @@ int freeze_processes(void)
 {
 	int error;
 
+	pr_info("start %s pm_freezing = %d\n", __func__, pm_freezing);
 	error = __usermodehelper_disable(UMH_FREEZING);
-	if (error)
+	if (error) {
+		pr_info("%s __usermodehelper_disable error = %d\n", __func__, error);
 		return error;
+	}
 
 	/* Make sure this task doesn't get frozen */
 	current->flags |= PF_SUSPEND_TASK;

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2002,2008-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/debugfs.h>
@@ -18,7 +21,7 @@ static int _isdb_set(void *data, u64 val)
 	if (test_bit(ADRENO_DEVICE_ISDB_ENABLED, &adreno_dev->priv))
 		return 0;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	/*
 	 * Bring down the GPU so we can bring it back up with the correct power
@@ -28,7 +31,7 @@ static int _isdb_set(void *data, u64 val)
 	set_bit(ADRENO_DEVICE_ISDB_ENABLED, &adreno_dev->priv);
 	kgsl_pwrctrl_change_state(device, KGSL_STATE_SLUMBER);
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return 0;
 }
@@ -61,10 +64,10 @@ static int _lm_limit_set(void *data, u64 val)
 	adreno_dev->lm_limit = val;
 
 	if (test_bit(ADRENO_LM_CTRL, &adreno_dev->pwrctrl_flag)) {
-		mutex_lock(&device->mutex);
+		rt_mutex_lock(&device->lock);
 		kgsl_pwrctrl_change_state(device, KGSL_STATE_SUSPEND);
 		kgsl_pwrctrl_change_state(device, KGSL_STATE_SLUMBER);
-		mutex_unlock(&device->mutex);
+		rt_mutex_unlock(&device->lock);
 	}
 
 	return 0;

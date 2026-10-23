@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/delay.h>
@@ -9,6 +12,11 @@
 #include <linux/module.h>
 #include <linux/timer.h>
 #include <linux/kernel.h>
+
+#ifdef __CAMERA_EDITOR__
+/*Add by liubo.leoliu@pico camrea, 20220813, modify cdm workqueue using kthread poll(multi)*/
+#include <uapi/linux/sched/types.h>
+#endif
 
 #include "cam_soc_util.h"
 #include "cam_smmu_api.h"
@@ -155,6 +163,136 @@ int cam_cdm_find_free_client_slot(struct cam_cdm *hw)
 
 	return -EBUSY;
 }
+
+#ifdef __CAMERA_EDITOR__
+/*Add by liubo.leoliu@pico camrea, 20220813, modify cdm workqueue using kthread poll(multi)*/
+/*private callback*/
+void cam_hw_cdm_kthread_func(struct kthread_work *work)
+{
+	struct cam_cdm_kthread_workqueue_payload *payload = NULL;
+	unsigned long flags = 0;
+
+	payload = container_of(work, struct cam_cdm_kthread_workqueue_payload, work);
+	//orignal function
+	payload->func(&payload->cdm_work_payload->work);
+	spin_lock_irqsave(&payload->kthread_workqueue->global_spin_lock, flags);
+	//payload runing finish, add to free list
+	list_add_tail(&payload->free_node, &payload->kthread_workqueue->payload_free_list);
+	spin_unlock_irqrestore(&payload->kthread_workqueue->global_spin_lock, flags);
+}
+
+int cam_hw_cdm_queue_work(struct cam_cdm_kthread_workqueue *kwork_queue, struct cam_cdm_work_payload *cdm_work_payload, work_func_t func)
+{
+	unsigned long flags = 0;
+	struct cam_cdm_kthread_workqueue_payload *payload;
+
+	//lock in irq
+	spin_lock_irqsave(&kwork_queue->global_spin_lock, flags);
+	if (list_empty(&kwork_queue->payload_free_list)) {
+		CAM_ERR(CAM_CDM, "no free worker, may all thread in running state");
+		goto error;
+	} else {
+		//find payload
+		payload = list_first_entry(&kwork_queue->payload_free_list, struct cam_cdm_kthread_workqueue_payload, free_node);
+		if (payload->worker == NULL) {
+			CAM_ERR(CAM_CDM, "worker is NULL");
+			goto error;
+		}
+		//init work using private callback, and set function to payload func
+		kthread_init_work(&payload->work, cam_hw_cdm_kthread_func);
+		payload->cdm_work_payload = cdm_work_payload;
+		payload->kthread_workqueue = kwork_queue;
+		payload->func = func;
+		list_del(&payload->free_node);
+		//enqueue ..
+		kthread_queue_work(payload->worker, &payload->work);
+	}
+	//release lock
+	spin_unlock_irqrestore(&kwork_queue->global_spin_lock, flags);
+	return 1;
+error:
+	spin_unlock_irqrestore(&kwork_queue->global_spin_lock, flags);
+	return 0;
+
+}
+
+
+int cam_hw_cdm_destory_kthread_workqueue(struct cam_cdm_kthread_workqueue *kwork_queue)
+{
+	unsigned long flags = 0;
+
+	struct cam_cdm_kthread_workqueue_payload *payload;
+	//lock and foreach payload all list
+	spin_lock_irqsave(&kwork_queue->global_spin_lock, flags);
+	list_for_each_entry(payload, &kwork_queue->payload_all_list, all_node) {
+		//must release lock, callback will give payload to free list
+		spin_unlock_irqrestore(&kwork_queue->global_spin_lock, flags);
+		//destoring, include flush
+		kthread_destroy_worker(payload->worker);
+		//free payload
+		kfree(payload);
+		spin_lock_irqsave(&kwork_queue->global_spin_lock, flags);
+	}
+	spin_unlock_irqrestore(&kwork_queue->global_spin_lock, flags);
+	//free worker
+	kfree(kwork_queue->worker);
+	return 0;
+}
+
+int cam_hw_cdm_create_kthread_workqueue(struct cam_cdm_kthread_workqueue *kwork_queue, int32_t num_thread, char *_name)
+{
+	int32_t i = 0;
+	char name[64] = {0};
+	struct sched_param param = { .sched_priority = 49 };
+	struct cam_cdm_kthread_workqueue_payload *payload = NULL;
+	if (kwork_queue == NULL) {
+		CAM_ERR(CAM_CDM, "kwork_queue is null");
+		return -1;
+	}
+	memset(kwork_queue, 0x00, sizeof(struct cam_cdm_kthread_workqueue));
+	kwork_queue->num_thread = num_thread;
+	//alloc
+	kwork_queue->worker = kzalloc(sizeof(struct kthread_worker *) * num_thread, GFP_KERNEL);
+	if (kwork_queue->worker == NULL) {
+		CAM_ERR(CAM_CDM, "can not alloc cdm resource , worker or work");
+		return -1;
+	}
+
+	//init lock
+	spin_lock_init(&kwork_queue->global_spin_lock);
+
+	//init list
+	INIT_LIST_HEAD(&kwork_queue->payload_free_list);
+	INIT_LIST_HEAD(&kwork_queue->payload_all_list);
+
+	//alloc kthread worker and work
+	for (i = 0; i < num_thread; i++) {
+		snprintf(name, sizeof(name), "%s-%d", _name, i);
+		kwork_queue->worker[i] = kthread_create_worker(0, name);
+		if (IS_ERR(kwork_queue->worker[i])) {
+			CAM_ERR(CAM_CDM, "can not create kthread worker");
+			kfree(kwork_queue->worker);
+			return -1;
+		}
+		//set prio
+		sched_setscheduler(kwork_queue->worker[i]->task, SCHED_FIFO, &param);
+		//alloc payload
+		payload = kzalloc(sizeof(struct cam_cdm_kthread_workqueue_payload), GFP_KERNEL);
+		if (payload == NULL) {
+			CAM_ERR(CAM_CDM, "can not alloc payload resource");
+			kfree(kwork_queue->worker);
+			return -1;
+		}
+		//fill payload
+		payload->worker = kwork_queue->worker[i];
+		//add payload to list
+		list_add_tail(&payload->free_node, &kwork_queue->payload_free_list);
+		list_add_tail(&payload->all_node, &kwork_queue->payload_all_list);
+	}
+	return 0;
+
+}
+#endif
 
 
 void cam_cdm_notify_clients(struct cam_hw_info *cdm_hw,

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
+// This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+// affiliates on 2022/10/15
 /*
  * Functions related to segment and merge handling
  */
@@ -11,6 +13,10 @@
 #include <trace/events/block.h>
 #include <linux/pfk.h>
 #include "blk.h"
+
+#ifdef CONFIG_BSP_KIOIND
+#include "../drivers/bytedance/kio_indicators.h"
+#endif
 
 static struct bio *blk_bio_discard_split(struct request_queue *q,
 					 struct bio *bio,
@@ -221,6 +227,10 @@ void blk_queue_split(struct request_queue *q, struct bio **bio)
 		 */
 		bio_set_flag(*bio, BIO_QUEUE_ENTERED);
 
+#ifdef CONFIG_BSP_KIOIND
+		if (kioind_on)
+			split->bi_Q = (*bio)->bi_Q;
+#endif
 		bio_chain(split, *bio);
 		trace_block_split(q, split, (*bio)->bi_iter.bi_sector);
 		generic_make_request(*bio);

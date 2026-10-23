@@ -10,6 +10,9 @@
  *  to bring the system back to freepages.high: 2.4.97, Rik van Riel.
  *  Zone aware kswapd started 02/00, Kanoj Sarcar (kanoj@sgi.com).
  *  Multiqueue VM started 5.8.00, Rik van Riel.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
@@ -61,6 +64,11 @@
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/vmscan.h>
+
+#ifdef CONFIG_BSP_KMEMIND
+#include <linux/sched/clock.h>
+#include "../drivers/bytedance/kmem_indicators.h"
+#endif
 
 struct scan_control {
 	/* How many pages shrink_list() should reclaim */
@@ -3613,8 +3621,15 @@ static int balance_pgdat(pg_data_t *pgdat, int order, int classzone_idx)
 		.order = order,
 		.may_unmap = 1,
 	};
+#ifdef CONFIG_BSP_KMEMIND
+	u64 t1, t2;
+#endif
 
 	psi_memstall_enter(&pflags);
+#ifdef CONFIG_BSP_KMEMIND
+	if (kmemind_on)
+		t1 = sched_clock();
+#endif
 	__fs_reclaim_acquire();
 
 	count_vm_event(PAGEOUTRUN);
@@ -3793,6 +3808,12 @@ out:
 
 	snapshot_refaults(NULL, pgdat);
 	__fs_reclaim_release();
+#ifdef CONFIG_BSP_KMEMIND
+	if (kmemind_on) {
+		t2 = sched_clock();
+		classify_type(KMEMIND_ASYNC_RECLAIM, t2-t1);
+	}
+#endif
 	psi_memstall_leave(&pflags);
 	/*
 	 * Return the order kswapd stopped reclaiming at as

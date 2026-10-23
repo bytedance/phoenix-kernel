@@ -4,6 +4,8 @@
 * Version: v0.2.0
 *
 * Copyright (c) 2021 AWINIC Technology CO., LTD
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
 *
 * Author: Alex <shiqiang@awinic.com>
 *

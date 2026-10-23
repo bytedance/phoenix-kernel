@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2019, 2021, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/delay.h>
@@ -9,10 +12,12 @@
 #include <linux/of_gpio.h>
 #include <linux/pwm.h>
 #include <video/mipi_display.h>
+#include <linux/debugfs.h>
 
 #include "dsi_panel.h"
 #include "dsi_ctrl_hw.h"
 #include "dsi_parser.h"
+#include "display_tracepoint.h"
 
 /**
  * topology is currently defined by a set of following 3 values:
@@ -35,6 +40,8 @@
 extern int aw3750x_enp_enn_set(int val);
 extern int hw_version_get(void);
 int hw_version_display;
+static struct regulator *gd_reg_display=NULL;
+static u32 B5REG_clr = 0;
 
 enum dsi_dsc_ratio_type {
 	DSC_8BPC_8BPP,
@@ -239,6 +246,20 @@ error_put:
 	return rc;
 }
 
+static int dsi_panel_gd_vreg_get(struct dsi_panel *panel)
+{
+	int rc = 0;
+
+	gd_reg_display = devm_regulator_get(panel->parent,"gd-vdd");
+
+	rc = PTR_RET(gd_reg_display);
+	if (rc) {
+		DSI_ERR("failed to get %s regulator\n","gd-vdd");
+	}
+
+	return rc;
+}
+
 static int dsi_panel_vreg_put(struct dsi_panel *panel)
 {
 	int rc = 0;
@@ -249,45 +270,6 @@ static int dsi_panel_vreg_put(struct dsi_panel *panel)
 
 	return rc;
 }
-/*added by webber.wang for Bug 38813:unbalanced ldo 22--start*/
-//static int dsi_panel_chahei_vreg_get(struct dsi_panel *panel)
-//{
-//	int rc = 0;
-//	int i;
-//	struct regulator *vreg = NULL;
-//
-//	for (i = 0; i < panel->chahei_power_info.count; i++) {
-//		vreg = devm_regulator_get(panel->parent,
-//					  panel->chahei_power_info.vregs[i].vreg_name);
-//		rc = PTR_RET(vreg);
-//		if (rc) {
-//			pr_err("failed to get %s regulator\n",
-//			       panel->chahei_power_info.vregs[i].vreg_name);
-//			goto error_put;
-//		}
-//		panel->chahei_power_info.vregs[i].vreg = vreg;
-//	}
-//
-//	return rc;
-//error_put:
-//	for (i = i - 1; i >= 0; i--) {
-//		devm_regulator_put(panel->chahei_power_info.vregs[i].vreg);
-//		panel->chahei_power_info.vregs[i].vreg = NULL;
-//	}
-//	return rc;
-//}
-//
-//static int dsi_panel_chahei_vreg_put(struct dsi_panel *panel)
-//{
-//	int rc = 0;
-//	int i;
-//
-//	for (i = panel->chahei_power_info.count - 1; i >= 0; i--)
-//		devm_regulator_put(panel->chahei_power_info.vregs[i].vreg);
-//
-//	return rc;
-//}
-/*added by webber.wang for Bug 38813:unbalanced ldo 22--end*/
 
 static int dsi_panel_gpio_request(struct dsi_panel *panel)
 {
@@ -319,25 +301,13 @@ static int dsi_panel_gpio_request(struct dsi_panel *panel)
 	}
 	/*Added by gavin.zhao for sx2130 lcd vio enable begin*/
 	if (gpio_is_valid(panel->panel_vio_gpio)) {
-		rc = gpio_request(panel->panel_vio_gpio, "panel_vio_gpio");
+        rc = gpio_request(panel->panel_vio_gpio, "panel_vio_gpio");
 		if (rc) {
 			DSI_WARN("request for panel_vio_gpio failed, rc=%d\n",
 				 rc);
 			goto error_release_vio_enable;
 		}
 	}
-	/*Added by gavin.zhao for sx2130 lcd vio enable end*/
-	/*Added by gavin.zhao for sx2130 lcd blkd enable begin*/
-	if (gpio_is_valid(panel->panel_blk_gpio)) {
-		rc = gpio_request(panel->panel_blk_gpio, "panel_blk_gpio");
-		if (rc) {
-			DSI_WARN("request for panel_blk_gpio failed, rc=%d\n",
-				 rc);
-			goto error_release_vio_enable;
-		}
-	}
-	/*Added by gavin.zhao for sx2130 lcd blk enable end*/
-
 
 	if (gpio_is_valid(panel->panel_test_gpio)) {
 		rc = gpio_request(panel->panel_test_gpio, "panel_test_gpio");
@@ -383,14 +353,8 @@ static int dsi_panel_gpio_release(struct dsi_panel *panel)
 	if (gpio_is_valid(panel->panel_test_gpio))
 		gpio_free(panel->panel_test_gpio);
 
-	/*Added by gavin.zhao for sx2130 lcd vio enable begin*/
 	if (gpio_is_valid(panel->panel_vio_gpio))
 		gpio_free(panel->panel_vio_gpio);
-	/*Added by gavin.zhao for sx2130 lcd vio enable end*/
-	/*Added by gavin.zhao for sx2130 lcd blk enable begin*/
-	if (gpio_is_valid(panel->panel_blk_gpio))
-		gpio_free(panel->panel_blk_gpio);
-	/*Added by gavin.zhao for sx2130 lcd blk enable end*/
 
 	return rc;
 }
@@ -527,6 +491,8 @@ int dsi_panel_power_on(struct dsi_panel *panel)
 {
 	int rc = 0;
 
+	pr_info("dsi_panel_power_on \n");
+
 	vxr7200_panel_off = 0;
 	/*Added by gavin.zhao for sxr2130 lcd bring up vio enable begin */
 	if (gpio_is_valid(panel->panel_vio_gpio)) {
@@ -556,26 +522,7 @@ int dsi_panel_power_on(struct dsi_panel *panel)
 		DSI_ERR("[%s] failed to reset panel, rc=%d\n", panel->name, rc);
 		goto error_disable_gpio;
 	}
-#if 0
-	/* Added by gavin.zhao for bug_54373 pwm backlight -- start */
-	blk_set_pwm(panel, 700000, 2000000);
-        msleep(100);
-        blk_set_pwm(panel, 790000, 2000000);
-        msleep(130);
-        blk_set_pwm(panel, 820000, 2000000);
-        msleep(170);
-        blk_set_pwm(panel, 840000, 2000000);
-        msleep(50);
-        blk_set_pwm(panel, 850000, 2000000);
-        msleep(50);
-        blk_set_pwm(panel, 2000000, 2000000);
-        /* Added by gavin.zhao for bug_54373 pwm backlight -- end */
-	/*Added by gavin.zhao for sxr2130 lcd bring up blk enable begin */
-	if (gpio_is_valid(panel->panel_blk_gpio)) {
-		gpio_direction_output(panel->panel_blk_gpio, 1);
-	}
-	/*Added by gavin.zhao for sxr2130 lcd bring up blk enable end */
-#endif
+
 	goto exit;
 
 error_disable_gpio:
@@ -598,6 +545,8 @@ exit:
 int dsi_panel_power_off(struct dsi_panel *panel)
 {
 	int rc = 0;
+
+	pr_info("dsi_panel_power_off \n");
 
 	vxr7200_panel_off = 1;
 
@@ -631,12 +580,6 @@ int dsi_panel_power_off(struct dsi_panel *panel)
 		DSI_ERR("[%s] failed to enable vregs, rc=%d\n",
 				panel->name, rc);
 
-
-	/*Added by gavin.zhao for sxr2130 lcd bring up blk enable begin */
-	if (gpio_is_valid(panel->panel_blk_gpio)) {
-		gpio_direction_output(panel->panel_blk_gpio, 0);
-	}
-	/*Added by gavin.zhao for sxr2130 lcd bring up blk enable end */
 	/*Added by gavin.zhao for sxr2130 lcd bring up vio enable begin */
 	if (gpio_is_valid(panel->panel_vio_gpio)) {
 		gpio_direction_output(panel->panel_vio_gpio, 0);
@@ -645,6 +588,9 @@ int dsi_panel_power_off(struct dsi_panel *panel)
 
 	return rc;
 }
+
+#define inx_vcom_cmd_index 17
+
 static int dsi_panel_tx_cmd_set(struct dsi_panel *panel,
 				enum dsi_cmd_set_type type)
 {
@@ -677,6 +623,24 @@ static int dsi_panel_tx_cmd_set(struct dsi_panel *panel,
     pr_err("panel->dts_panel_type:%d\n",panel->dts_panel_type);
 
 	for (i = 0; i < count; i++) {
+        if(panel->dts_panel_type == 1) {
+            if( (type == DSI_CMD_SET_POST_72_NT57900) ||
+                (type == DSI_CMD_SET_POST_90_NT57900) ) {
+                 if(panel->vcompara_flag == 0) {
+                    if(i == inx_vcom_cmd_index) goto nextcmd;
+                }
+            }
+        }
+
+        if(type == DSI_CMD_SET_ON){
+            if(panel->dts_panel_type == 1){
+                if((i>=29) && (i<=30)) cmds->msg.tx_flag = 0x01;
+                else cmds->msg.tx_flag = 0x0;
+            } else if(panel->dts_panel_type == 2){
+                if(i==3) cmds->msg.tx_flag = 0x01;
+                else cmds->msg.tx_flag = 0x0;
+            }
+        }
 
         if(panel->dts_panel_type == 2){
             if(type == DSI_CMD_SET_POST_72_NT57900){
@@ -844,138 +808,37 @@ static int dsi_panel_update_backlight(struct dsi_panel *panel,
 
 	return rc;
 }
-/*added by webber for task 32828: brightness can be modified--start*/
-/*modified by webber.wang for Bug 47070: [falconcv2] capacitor charge use pmic-pwm after ES2--start*/
-//static int dsi_panel_update_backlight_gpio(struct dsi_panel *panel, u32 bl_lvl)
-//{
-//	//unsigned int i=0;
-//	unsigned int ret = 0;
-//	static unsigned int bklt_status = 1;
-//
-//	pr_debug("%s: bl_level = %d\n", __func__,bl_lvl);
-//	switch(bl_lvl)
-//	{
-//		case 0:
-//                if (gpio_is_valid(panel->bl_config.en_gpio)) {
-//                    pr_debug("%s line%d: set bklt gpio\n",__func__,__LINE__);
-//                    gpio_direction_output(panel->bl_config.en_gpio, 0);
-//                    if (ret) {
-//                        pr_err("%s line%d : unable to set dir for bklt gpio\n",
-//                        __func__,__LINE__);
-//                    }
-//                }
-//			blk_set_pwm(panel, 0, 2000000);
-//                	bklt_status = 0;
-//			pr_debug("added by webber to see bklt gpio case 0\n");
-//			return ret;
-//		case 1:
-//			if (gpio_is_valid(panel->bl_config.bklt_brightness_gpio[0]))
-//				gpio_direction_output(panel->bl_config.bklt_brightness_gpio[0],0);
-//			if (gpio_is_valid(panel->bl_config.bklt_brightness_gpio[1]))
-//				gpio_direction_output(panel->bl_config.bklt_brightness_gpio[1],0);
-//			if (gpio_is_valid(panel->bl_config.bklt_brightness_gpio[2]))
-//				gpio_direction_output(panel->bl_config.bklt_brightness_gpio[2],0);
-//			pr_debug("added by webber to see bklt gpio case 1\n");
-//			break;
-//
-//		case 2:
-//			if (gpio_is_valid(panel->bl_config.bklt_brightness_gpio[0]))
-//				gpio_direction_output(panel->bl_config.bklt_brightness_gpio[0],1);
-//			if (gpio_is_valid(panel->bl_config.bklt_brightness_gpio[1]))
-//				gpio_direction_output(panel->bl_config.bklt_brightness_gpio[1],0);
-//			if (gpio_is_valid(panel->bl_config.bklt_brightness_gpio[2]))
-//				gpio_direction_output(panel->bl_config.bklt_brightness_gpio[2],0);
-//			pr_debug("added by webber to see bklt gpio case 2\n");
-//			break;
-//
-//		case 3:
-//			if (gpio_is_valid(panel->bl_config.bklt_brightness_gpio[0]))
-//				gpio_direction_output(panel->bl_config.bklt_brightness_gpio[0],0);
-//			if (gpio_is_valid(panel->bl_config.bklt_brightness_gpio[1]))
-//				gpio_direction_output(panel->bl_config.bklt_brightness_gpio[1],1);
-//			if (gpio_is_valid(panel->bl_config.bklt_brightness_gpio[2]))
-//				gpio_direction_output(panel->bl_config.bklt_brightness_gpio[2],0);
-//			pr_debug("added by webber to see bklt gpio case 3\n");
-//			break;
-//
-//		case 4:
-//			if (gpio_is_valid(panel->bl_config.bklt_brightness_gpio[0]))
-//				gpio_direction_output(panel->bl_config.bklt_brightness_gpio[0],0);
-//			if (gpio_is_valid(panel->bl_config.bklt_brightness_gpio[1]))
-//				gpio_direction_output(panel->bl_config.bklt_brightness_gpio[1],0);
-//			if (gpio_is_valid(panel->bl_config.bklt_brightness_gpio[2]))
-//				gpio_direction_output(panel->bl_config.bklt_brightness_gpio[2],1);
-//			pr_debug("added by webber to see bklt gpio case 4\n");
-//			break;
-//		case 5:
-//			if (gpio_is_valid(panel->bl_config.bklt_brightness_gpio[0]))
-//				gpio_direction_output(panel->bl_config.bklt_brightness_gpio[0],1);
-//			if (gpio_is_valid(panel->bl_config.bklt_brightness_gpio[1]))
-//				gpio_direction_output(panel->bl_config.bklt_brightness_gpio[1],0);
-//			if (gpio_is_valid(panel->bl_config.bklt_brightness_gpio[2]))
-//				gpio_direction_output(panel->bl_config.bklt_brightness_gpio[2],1);
-//			pr_debug("added by webber to see bklt gpio case 5\n");
-//			break;
-//		case 6:
-//			if (gpio_is_valid(panel->bl_config.bklt_brightness_gpio[0]))
-//				gpio_direction_output(panel->bl_config.bklt_brightness_gpio[0],0);
-//			if (gpio_is_valid(panel->bl_config.bklt_brightness_gpio[1]))
-//				gpio_direction_output(panel->bl_config.bklt_brightness_gpio[1],1);
-//			if (gpio_is_valid(panel->bl_config.bklt_brightness_gpio[2]))
-//				gpio_direction_output(panel->bl_config.bklt_brightness_gpio[2],1);
-//			pr_debug("added by webber to see bklt gpio case 6\n");
-//			break;
-//		case 7:
-//			if (gpio_is_valid(panel->bl_config.bklt_brightness_gpio[0]))
-//				gpio_direction_output(panel->bl_config.bklt_brightness_gpio[0],1);
-//			if (gpio_is_valid(panel->bl_config.bklt_brightness_gpio[1]))
-//				gpio_direction_output(panel->bl_config.bklt_brightness_gpio[1],1);
-//			if (gpio_is_valid(panel->bl_config.bklt_brightness_gpio[2]))
-//				gpio_direction_output(panel->bl_config.bklt_brightness_gpio[2],1);
-//			pr_debug("added by webber to see bklt gpio case 7\n");
-//			break;
-//		default:
-//			break;
-//	}
-//
-//	if(0 == bklt_status)
-//	{
-//	/* Added by gavin.zhao for bug_54373 pwm backlight -- start */
-//	blk_set_pwm(panel, 700000, 2000000);
-//        msleep(100);
-//        blk_set_pwm(panel, 790000, 2000000);
-//        msleep(130);
-//        blk_set_pwm(panel, 820000, 2000000);
-//        msleep(170);
-//        blk_set_pwm(panel, 840000, 2000000);
-//        msleep(50);
-//        blk_set_pwm(panel, 850000, 2000000);
-//        msleep(50);
-//        blk_set_pwm(panel, 2000000, 2000000);
-//
-//         if (gpio_is_valid(panel->bl_config.en_gpio)) {
-//                pr_debug("%s line%d: set bklt gpio\n",__func__,__LINE__);
-//                gpio_direction_output(panel->bl_config.en_gpio, 1);
-//                if (ret) {
-//                    pr_err("%s line%d : unable to set dir for bklt gpio\n",__func__,__LINE__);
-//                }
-//         }
-//            bklt_status = 1;
-//       }
-//	/*modified by webber.wang for Bug 38813:unbalanced ldo 22--start*/
-////	if(0 == regulator_is_enabled(panel->chahei_power_info.vregs[0].vreg))
-////	{
-////		ret = dsi_pwr_enable_regulator(&panel->chahei_power_info, true);
-////		if (ret) {
-////			pr_err("[%s] failed to enable panel chahei vregs, rc=%d\n", panel->name, ret);
-////		}
-////	}
-//	/*modified by webber.wang for Bug 38813:unbalanced ldo 22--end*/
-//	return ret;
-//}
 
-/*modified by webber.wang for Bug 47070: [falconcv2] capacitor charge use pmic-pwm after ES2--end*/
-/*added by webber for task 32828: brightness can be modified--end*/
+static unsigned int bklt_flag = 1;
+static int dsi_panel_mcu_power_ctl(struct dsi_panel *panel, u32 bl_lvl)
+{
+	unsigned int ret = 0;
+
+	pr_err("dsi_panel_mcu_power_ctl bl_lvl:%d\n",bl_lvl);
+
+	if(bl_lvl){
+		if(bklt_flag==0){
+			if(gd_reg_display) {
+				ret = regulator_enable(gd_reg_display);
+				if (ret) {
+					pr_err("unable to enable gd_reg_display vdd\n");
+				}
+			}
+			bklt_flag = 1;
+		}
+	} else {
+		if(gd_reg_display) {
+			ret = regulator_disable(gd_reg_display);
+			if (ret) {
+				pr_err("unable to disable gd_reg_display vdd\n");
+			}
+		}
+		bklt_flag = 0;
+	}
+
+	return ret;
+}
+
 static int dsi_panel_update_pwm_backlight(struct dsi_panel *panel,
 	u32 bl_lvl)
 {
@@ -1099,6 +962,248 @@ error:
 }
 */
 
+extern int display_trace_point_set(void *trace_content, int e_size, char sub_index);
+extern int get_display_interval(void);
+struct lcd_display_error lcd_error_point = { 0 };
+
+int display_tear_trace_point_update(void)
+{
+	int rc = 0;
+
+	if (tear_data_point.tears_num) {
+		rc = display_trace_point_set((void *)(&tear_data_point),
+			sizeof(display_tear_data_t), TEAR_DATA);
+		memset(&tear_data_point, 0, sizeof(struct display_tear_data));
+	}
+	return rc;
+}
+EXPORT_SYMBOL(display_tear_trace_point_update);
+
+int display_error_trace_point_update(void)
+{
+	int rc = 0;
+
+	if (lcd_error_point.flags) {
+		rc = display_trace_point_set((void *)(&lcd_error_point),
+			sizeof(lcd_display_error_t), DSE_DSI_ERROR);
+		memset(&lcd_error_point, 0, sizeof(struct lcd_display_error));
+	}
+	return rc;
+}
+EXPORT_SYMBOL(display_error_trace_point_update);
+
+
+int dsi_panel_info_trace_point_update(struct dsi_panel *panel)
+{
+	struct dsi_mode_info *timing;
+	lcd_info_data_t lcd_info;
+	int rc = 0;
+
+	timing = &panel->cur_mode->timing;
+	lcd_info.type = panel->dts_panel_type;
+	lcd_info.h_active = (u32)timing->h_active;
+	lcd_info.v_active= (u32)timing->v_active;
+	lcd_info.v_back_porch = (u32)timing->v_back_porch;
+	lcd_info.v_sync_width = (u32)timing->v_sync_width;
+	lcd_info.v_front_porch = (u32)timing->v_front_porch;
+	lcd_info.refresh_rate = (u32)timing->refresh_rate;
+
+	rc = display_trace_point_set((void *)(&lcd_info), sizeof(lcd_info_data_t), LCD_INFO);
+
+	return rc;
+}
+
+#define NT57900_LEFT_FIFO       0x0604
+#define NT57900_RIGHT_FIFO      0x076c
+#define SHARP_LEFT_FIFO         0x05D8
+#define SHARP_RIGHT_FIFO        0x0648
+int dsi_panel_mtp_trace_point_update(struct dsi_panel *panel)
+{
+	struct dsi_backlight_config *bl_config;
+	struct dsi_mode_info *timing;
+	lcd_mtp_data_t  lcd_mtp;
+	int rc = 0;
+
+	bl_config = &panel->bl_config;
+	timing = &panel->cur_mode->timing;
+
+	lcd_mtp.panel_temp = bl_config->panel_temp;
+	if (panel->dts_panel_type == 1) {
+		lcd_mtp.left_fifo = NT57900_LEFT_FIFO;
+		lcd_mtp.right_fifo = NT57900_RIGHT_FIFO;
+	} else if (panel->dts_panel_type == 2) {
+		lcd_mtp.left_fifo = SHARP_LEFT_FIFO;
+		lcd_mtp.right_fifo = SHARP_RIGHT_FIFO;
+	}
+	lcd_mtp.left_blu_on = bl_config->backlight_scanline_offset[1];
+	lcd_mtp.right_blu_on = bl_config->backlight_scanline_offset[0];
+	lcd_mtp.blu_on_duration = bl_config->backlight_duration;
+	lcd_mtp.left_lcd_mtp = bl_config->backlight_scanline_offset[1] + lcd_mtp.blu_on_duration / 2;
+	lcd_mtp.right_lcd_mtp = bl_config->backlight_scanline_offset[0] + lcd_mtp.blu_on_duration / 2;
+	lcd_mtp.refresh_rate = (u32)timing->refresh_rate;
+
+	/* send data to bsp tracepoint driver */
+	rc = display_trace_point_set((void *)(&lcd_mtp), sizeof(lcd_mtp_data_t), MTP_DATA);
+
+	return rc;
+}
+
+#define START_UP_NORMAL_TEMP  20000
+#define STRAT_UP_LCD_STABLE_TIME 240000
+
+int dsi_panel_handle_backlight_pwm(struct dsi_panel *panel, u32 bl_level)
+{
+        struct dsi_backlight_config *bl_config;
+	struct mipi_dsi_device *dsi;
+	struct dsi_mode_info *timing;
+	ktime_t now;
+
+	const u8 pwm_reg = 0xB9; /* R63455 PWM register */
+	u32   internal_1h_ns = 1800; /* Internal scan 1H time */
+	u32   pwm_ns, pwm_line;
+	u32   vtotal, vactive, refresh_rate, frame_period_us, external_1h_ns;
+	u8    payload[3];
+	u32   l_blu_on, r_blu_on, max_pwm_us;
+
+	u8 blu_set_pwm_page[2] = {0xFF, 0x23}; /* NT57900 */
+	u8 blu_start_msb[2] = {0xDA, 0x00}; /* BLU PWM start adjust MSB*/
+	u8 blu_start_lsb[2] = {0xDB, 0x00}; /* BLU PWM start adjust LSB*/
+
+	bl_config = &panel->bl_config;
+	dsi = &panel->mipi_device;
+
+        /* Current mode timings */
+        timing = &panel->cur_mode->timing;
+        vtotal = (u32)DSI_V_TOTAL(timing);
+        vactive = (u32)timing->v_active;
+        refresh_rate = panel->cur_mode->timing.refresh_rate;
+        frame_period_us = 1000000 / refresh_rate;
+        external_1h_ns = (frame_period_us * 1000) / vtotal;
+
+        if (bl_config->temp_dependent_timing) {
+                u32 target_pwm_us = bl_config->settling_time_target_us;
+
+		max_pwm_us = frame_period_us - (vactive * internal_1h_ns) / 1000 - frame_period_us / 10;
+		if (refresh_rate == 90)
+			max_pwm_us = max_pwm_us + 680;  //Add 680us for 90fps max lcd response time from HW
+		target_pwm_us= min_t(u32, max_pwm_us, target_pwm_us);
+
+		now = ktime_get();
+		if (ktime_to_ms(ktime_sub(now, bl_config->bl_start)) < STRAT_UP_LCD_STABLE_TIME) {
+			target_pwm_us = max_pwm_us;
+		}
+
+		pwm_ns = target_pwm_us * 1000 + vactive * internal_1h_ns;
+		pwm_line = pwm_ns / internal_1h_ns;
+		mutex_lock(&panel->panel_lock);
+		if (panel->dts_panel_type == 1) {   //NT57900
+			blu_start_msb[1] = (pwm_line >> 8) & 0xFF;
+			blu_start_lsb[1] = pwm_line & 0xFF;
+
+			mipi_dsi_dcs_write_group(dsi, blu_set_pwm_page, sizeof(blu_set_pwm_page), 0, 0);
+			mipi_dsi_dcs_write_group(dsi, blu_start_msb, sizeof(blu_start_msb), 0, 0);
+			mipi_dsi_dcs_write_group(dsi, blu_start_lsb, sizeof(blu_start_lsb), MIPI_DSI_MSG_LASTCOMMAND, 0);
+			//NT57900 FIFO reg (0xE0,0xE1):left:0x0604;right:0x076c
+			l_blu_on = (pwm_ns + 0x0604 * external_1h_ns) / external_1h_ns;
+			r_blu_on = (pwm_ns + 0x076c * external_1h_ns) / external_1h_ns;
+		}
+		else if (panel->dts_panel_type == 2) { //sharp panel
+			payload[0] = pwm_reg;
+			payload[1] = (pwm_line >> 8) & 0xFF;
+			payload[2] = pwm_line & 0xFF;
+			mipi_dsi_dcs_write_group(dsi, payload, sizeof(payload), MIPI_DSI_MSG_LASTCOMMAND, 0);
+			// sharp FIFO reg(0xEC): left: 0x05D8 ; right: 0x0648
+			l_blu_on = (pwm_ns + 0x05D8 * external_1h_ns)/ external_1h_ns;
+			r_blu_on = (pwm_ns + 0x0648 * external_1h_ns) / external_1h_ns;
+		} else {
+			DSI_ERR("panel type(%d) not supported for temp pwm \n", panel->dts_panel_type);
+		}
+		mutex_unlock(&panel->panel_lock);
+		bl_config->enable_temp_config = 1;
+	        bl_config->backlight_duration = vtotal/10;
+	        bl_config->backlight_scanline_offset[0] = r_blu_on;
+		bl_config->backlight_scanline_offset[1] = l_blu_on;
+	}
+	return 0;
+}
+
+static u32 dsi_panel_calculate_settling_time(
+                struct dsi_backlight_config *bl_config, int temp)
+{
+        const int *response_time = (int *)bl_config->response_time;
+        int i, temp_delta;
+
+        if (temp <= response_time[0])
+                return (u32)response_time[1];
+
+        for (i = 0; i < (bl_config->num_response_temp_entries - 1) * 2; i += 2) {
+                if (temp > response_time[i + 2])
+                        continue;
+
+                temp_delta = temp - response_time[i];
+                return (u32)(response_time[i + 1] + temp_delta *
+                                (response_time[i + 3] - response_time[i + 1]) /
+                                (response_time[i + 2] - response_time[i]));
+        }
+
+        return (u32)response_time[i + 1];
+}
+
+#define PANEL_PA_TEMP_OFFSET_1      5000
+#define PANEL_PA_TEMP_OFFSET_2      6000
+#define PANEL_PA_TEMP_OFFSET_3      7000
+#define MTP_TRACE_MIN_PERIOD        10
+void dsi_panel_temp_dependent_bl_task(struct work_struct *work)
+{
+        struct dsi_backlight_config *bl_config = container_of(work,
+                        struct dsi_backlight_config, bl_temp_dwork.work);
+        struct dsi_panel *panel = container_of(bl_config, struct dsi_panel,
+                        bl_config);
+        int ret, temp = 0;
+	int display_trace_interval = 0;
+
+        /* Read panel temp and calculate the desired settling time. */
+        ret = iio_read_channel_processed(bl_config->bl_temp_iio, &temp);
+
+	if (bl_config->starting_up_board_temp == 0) {
+		if (ret < 0) {
+			bl_config->starting_up_board_temp = INT_MIN;
+		} else {
+			bl_config->starting_up_board_temp = temp;
+		}
+		DSI_INFO("Starting up board temp : %d\n", bl_config-> starting_up_board_temp);
+	}
+
+        if(ret < 0){
+                temp = INT_MIN;
+        } else if(temp < 30000){
+                temp = temp - PANEL_PA_TEMP_OFFSET_3;
+        } else if(temp < 50000){
+                temp = temp - PANEL_PA_TEMP_OFFSET_2;
+        } else {
+                temp = temp - PANEL_PA_TEMP_OFFSET_1;
+        }
+        bl_config->settling_time_target_us = dsi_panel_calculate_settling_time(
+                        bl_config, temp);
+	DSI_DEBUG("settling_time_target_us  =%d\n", bl_config->settling_time_target_us);
+        /* update the backlight timing. */
+        dsi_panel_handle_backlight_pwm(panel, bl_config->bl_level);
+
+	display_trace_interval = get_display_interval();
+	if (display_trace_interval) {
+		if (display_trace_interval < MTP_TRACE_MIN_PERIOD)
+			display_trace_interval = MTP_TRACE_MIN_PERIOD;
+
+		bl_config->temp_check_times ++;
+		if (bl_config->temp_check_times >= display_trace_interval) {
+			bl_config->panel_temp = temp;
+			dsi_panel_mtp_trace_point_update(panel);
+			bl_config->temp_check_times = 0;
+		}
+	}
+        mod_delayed_work(system_wq, &bl_config->bl_temp_dwork, HZ);
+}
+
 int dsi_panel_set_backlight(struct dsi_panel *panel, u32 bl_lvl)
 {
 	int rc = 0;
@@ -1115,11 +1220,11 @@ int dsi_panel_set_backlight(struct dsi_panel *panel, u32 bl_lvl)
 	case DSI_BACKLIGHT_DCS:
 		rc = dsi_panel_update_backlight(panel, bl_lvl);
 		break;
-	/*added by webber for task 32828: brightness can be modified--start*/
 	case DSI_BACKLIGHT_GPIO:
-//		dsi_panel_update_backlight_gpio(panel,bl_lvl);
+		//control the power on and off of the mcu power
+		if(panel->display_boot_mode)
+			dsi_panel_mcu_power_ctl(panel,bl_lvl);
 		break;
-	/*added by webber for task 32828: brightness can be modified--end*/
 	case DSI_BACKLIGHT_EXTERNAL:
 		break;
 	case DSI_BACKLIGHT_PWM:
@@ -1711,7 +1816,7 @@ static int dsi_panel_parse_vcom_para(struct dsi_panel *panel)
             panel->vcompara_sharp_mipi1_90hz[i*2+1] = vcompara_sharp[7];
         }
 
-        pr_err("panel->vcompara_sharp:%2x %2x %2x %2x %2x %2x %2x %2x\n",vcompara_sharp[0],vcompara_sharp[1],vcompara_sharp[2],vcompara_sharp[3],vcompara_sharp[4],
+        pr_info("panel->vcompara_sharp:%2x %2x %2x %2x %2x %2x %2x %2x\n",vcompara_sharp[0],vcompara_sharp[1],vcompara_sharp[2],vcompara_sharp[3],vcompara_sharp[4],
         vcompara_sharp[5],vcompara_sharp[6],vcompara_sharp[7]);
 
     } else {
@@ -1720,7 +1825,49 @@ static int dsi_panel_parse_vcom_para(struct dsi_panel *panel)
     }
 
     return 0;
+}
 
+static int dsi_panel_parse_vcom_para_inx(struct dsi_panel *panel)
+{
+	char *pVcomPara = NULL;
+	int i;
+	u8 vcompara_inx[8];
+
+	panel->vcompara_flag = 0;
+	pVcomPara = strstr(boot_command_line, "VcomPara=");
+
+	if(pVcomPara) {
+		panel->vcompara_flag = 1;
+		for(i = 0; i < 8 ; i++) {
+			vcompara_inx[i] = HexcharToInt(pVcomPara[i*2+9])*16 + HexcharToInt(pVcomPara[i*2+10]);
+		}
+
+		if(( (vcompara_inx[0] == 0x03) && (vcompara_inx[1] == 0x9c)) ||
+			((vcompara_inx[4] == 0x03) && (vcompara_inx[5] == 0x9c))) {
+				panel->vcompara_flag = 0;
+		}
+
+		pr_info("inx panel->vcompara_flag:%d \n",panel->vcompara_flag);
+		pr_info("vcompara_inx:%2x %2x %2x %2x %2x %2x %2x %2x\n",vcompara_inx[0],vcompara_inx[1],vcompara_inx[2],vcompara_inx[3],
+				vcompara_inx[4],vcompara_inx[5],vcompara_inx[6],vcompara_inx[7]);
+	} else {
+		pr_err("%s parse VcomPara failed \n",__func__);
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
+static void dsi_panel_get_boot_mode(struct dsi_panel *panel)
+{
+	panel->display_boot_mode = 0;
+
+	if(strstr(boot_command_line, "pvrboot.mode=charger"))
+	{
+		panel->display_boot_mode = 1;
+	}
+
+	pr_err("display boot mode = %d\n",panel->display_boot_mode);
 }
 
 
@@ -2189,6 +2336,7 @@ const char *cmd_set_prop_map[DSI_CMD_SET_MAX] = {
 	"qcom,mdss-dsi-post-90-nt57900-on-command",
 	"qcom,mdss-dsi-post-120-nt57900-on-command",
 	"qcom,mdss-dsi-on-command_p1",
+	"qcom,mdss-dsi-on-sec-command",
 	"qcom,mdss-dsi-pre-off-command",
 	"qcom,mdss-dsi-off-command",
 	"qcom,mdss-dsi-post-off-command",
@@ -2219,6 +2367,7 @@ const char *cmd_set_state_map[DSI_CMD_SET_MAX] = {
 	"qcom,mdss-dsi-on-90-nt57900-command-state",
 	"qcom,mdss-dsi-on-120-nt57900-command-state",
 	"qcom,mdss-dsi-on-command-p1-state",
+	"qcom,mdss-dsi-on-sec-command-state",
 	"qcom,mdss-dsi-pre-off-command-state",
 	"qcom,mdss-dsi-off-command-state",
 	"qcom,mdss-dsi-post-off-command-state",
@@ -2728,7 +2877,7 @@ static int dsi_panel_parse_gpios(struct dsi_panel *panel)
 	/*Added by gavin.zhao for sxr2130 lcd bring up vio enable end */
 	/*Added by gavin.zhao for sxr2130 lcd bring up blk  enable begin */
 	panel->panel_blk_gpio = utils->get_named_gpio(utils->data,
-					"qcom,platform-bklight-en-gpio_2",
+					"qcom,platform-bklight-en-gpio",
 					0);
 	if (!gpio_is_valid(panel->panel_blk_gpio))
 		DSI_DEBUG("%s:%d panel blk enable gpio not specified\n", __func__,
@@ -2756,6 +2905,54 @@ static int dsi_panel_parse_bl_pwm_config(struct dsi_panel *panel)
 error:
 	return rc;
 }
+
+static bool dsi_panel_parse_temp_dependent_bl_config(struct dsi_panel *panel)
+{
+        struct dsi_parser_utils *utils = &panel->utils;
+        struct dsi_backlight_config *config = &panel->bl_config;
+        struct device dummy_dev = {.of_node = utils->node};
+        int len, rc;
+
+        if (!utils->read_bool(utils->data, "qcom,temperature-dependent-pwm"))
+                return false;
+
+        len = utils->count_u32_elems(utils->data, "qcom,response-temp-curve");
+        if (len <= 0 || len & 1) {
+                DSI_ERR("response time curve error, len = %d\n", len);
+                return false;
+        }
+
+        config->response_time = kcalloc(len, sizeof(u32), GFP_KERNEL);
+        if (!config->response_time)
+                return false;
+
+        rc = utils->read_u32_array(utils->data, "qcom,response-temp-curve",
+                        config->response_time, len);
+        if (rc) {
+                DSI_ERR("unable to read the response times, rc = %d\n", rc);
+                goto error;
+        }
+
+        config->bl_temp_iio = iio_channel_get(&dummy_dev, NULL);
+        if (IS_ERR_OR_NULL(config->bl_temp_iio)) {
+                DSI_ERR("panel temperature iio_channel_get error: %ld\n",
+                                PTR_ERR(config->bl_temp_iio));
+                goto error;
+        }
+
+        config->num_response_temp_entries = len / 2;
+        config->settling_time_target_us = config->response_time[1];
+
+        INIT_DELAYED_WORK(&config->bl_temp_dwork,
+                dsi_panel_temp_dependent_bl_task);
+
+        return true;
+
+error:
+        kfree(config->response_time);
+        return false;
+}
+
 
 static int dsi_panel_parse_bl_config(struct dsi_panel *panel)
 {
@@ -2812,6 +3009,7 @@ static int dsi_panel_parse_bl_config(struct dsi_panel *panel)
 		if (rc)
 			pr_err("request mdss-dsi-bklight-gpio3 failed, rc=%d\n",rc);
 		}
+		panel->bl_config.temp_dependent_timing = dsi_panel_parse_temp_dependent_bl_config(panel);
 	/*added by webber for task 32828: brightness can be modified--end*/
 	} else if (!strcmp(bl_type, "bl_ctrl_external")) {
 		panel->bl_config.type = DSI_BACKLIGHT_EXTERNAL;
@@ -3834,16 +4032,19 @@ struct dsi_panel *dsi_panel_get(struct device *parent,
 
 	panel->name = utils->get_property(utils->data,
 				"qcom,mdss-dsi-panel-name", NULL);
-    panel->dts_panel_type = 0;
+	panel->dts_panel_type = 0;
+
 	if (!panel->name)
 		panel->name = DSI_PANEL_DEFAULT_LABEL;
-    else if(!strncmp(panel->name,"innolux nt57900",15))
-        panel->dts_panel_type = 1;
-    else if(!strncmp(panel->name,"sharp ls026b3sa",15))
-        panel->dts_panel_type = 2;
+	else if(!strncmp(panel->name,"innolux nt57900",15)) {
+		panel->dts_panel_type = 1;
+		dsi_panel_parse_vcom_para_inx(panel);
+	} else if(!strncmp(panel->name,"sharp ls026b3sa",15)) {
+		panel->dts_panel_type = 2;
+		dsi_panel_parse_vcom_para(panel);
+	}
 
-    if(panel->dts_panel_type == 2)
-        dsi_panel_parse_vcom_para(panel);
+    dsi_panel_get_boot_mode(panel);
 	/*
 	 * Set panel type to LCD as default.
 	 */
@@ -3939,6 +4140,8 @@ struct dsi_panel *dsi_panel_get(struct device *parent,
 	if (rc)
 		DSI_DEBUG("failed to read fsc color order, rc=%d\n", rc);
 
+	debugfs_create_u32("sharp_b5_clr", S_IRUGO | S_IWUSR, NULL, &B5REG_clr);
+
 	panel->power_mode = SDE_MODE_DPMS_OFF;
 	drm_panel_init(&panel->drm_panel);
 	panel->drm_panel.dev = &panel->mipi_device.dev;
@@ -3997,14 +4200,10 @@ int dsi_panel_drv_init(struct dsi_panel *panel,
 		       panel->name, rc);
 		goto exit;
 	}
-	/*added by webber.wang for Bug 38813:unbalanced ldo 22--start*/
-//	rc = dsi_panel_chahei_vreg_get(panel);
-//	if (rc) {
-//		pr_err("[%s] failed to get panel regulators, rc=%d\n",
-//		       panel->name, rc);
-//		goto exit;
-//	}
-	/*added by webber.wang for Bug 38813:unbalanced ldo 22--end*/
+
+	if(panel->display_boot_mode)
+		dsi_panel_gd_vreg_get(panel);
+
 	rc = dsi_panel_pinctrl_init(panel);
 	if (rc) {
 		DSI_ERR("[%s] failed to init pinctrl, rc=%d\n",
@@ -4025,6 +4224,15 @@ int dsi_panel_drv_init(struct dsi_panel *panel,
 			DSI_ERR("[%s] failed to register backlight, rc=%d\n",
 			       panel->name, rc);
 		goto error_gpio_release;
+	}
+
+	if(panel->display_boot_mode){
+		if(gd_reg_display){
+			rc = regulator_disable(gd_reg_display);
+			if (rc) {
+				pr_err("unable to disable gd_reg_display vdd\n");
+			}
+		}
 	}
 
 	goto exit;
@@ -4978,27 +5186,31 @@ int dsi_panel_post_switch(struct dsi_panel *panel)
 int dsi_panel_enable(struct dsi_panel *panel)
 {
 	int rc = 0;
+	int rc2 = 0;
 
 	if (!panel) {
 		DSI_ERR("Invalid params\n");
 		return -EINVAL;
 	}
 
-    pr_err("dsi_panel_enable DSI_CMD_SET_ON \n");
+	pr_err("dsi_panel_enable DSI_CMD_SET_ON \n");
 
 	mutex_lock(&panel->panel_lock);
 
-    if(hw_version_display == 0){
-        rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_ON_P1);
-    }
-    else {
-        rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_ON);
-    }
+	rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_ON);
+
 	if (rc)
 		DSI_ERR("[%s] failed to send DSI_CMD_SET_ON cmds, rc=%d\n",
 		       panel->name, rc);
 	else
 		panel->panel_initialized = true;
+
+	if(B5REG_clr) {
+		rc2 = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_ON_SEC);
+		if (rc2)
+			DSI_ERR("[%s] failed to send DSI_CMD_SET_ON_SEC cmds B5 REG CLR, rc=%d\n",panel->name, rc2);
+	}
+
 	mutex_unlock(&panel->panel_lock);
 	return rc;
 }
@@ -5104,6 +5316,9 @@ int dsi_panel_pre_disable(struct dsi_panel *panel)
 	msleep(40);
 /*Added by gavin.zhao hunter.zhao for bug54373 sx2130 lcd blkd disable delay 40ms end--*/
 	mutex_lock(&panel->panel_lock);
+
+	if (panel->bl_config.temp_dependent_timing)
+		cancel_delayed_work_sync(&panel->bl_config.bl_temp_dwork);
 
 	rc = dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_PRE_OFF);
 	if (rc) {

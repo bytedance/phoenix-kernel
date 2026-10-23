@@ -16,7 +16,7 @@ config  PVR_IPD
 #added by clark.tian for bug 59911 :camera temp report --start
 config  PVR_CAMERA_TEMP
          bool  "pvr_camera_temp  driver read camera temp"
-         default n
+         default y
          help
            this  is  CHARDEV  driver  for  carmera temp.
 #added by clark.tian for bug 59911 :camera temp report --end

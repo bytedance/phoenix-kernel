@@ -9,6 +9,9 @@
  *  Removed race in async swapping. 14.4.1996. Bruno Haible
  *  Add swap of shared pages through the page cache. 20.2.1998. Stephen Tweedie
  *  Always use brw_page, life becomes simpler. 12 May 1998 Eric Biederman
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/mm.h>
@@ -25,6 +28,11 @@
 #include <linux/uio.h>
 #include <linux/sched/task.h>
 #include <asm/pgtable.h>
+
+#ifdef CONFIG_GRAPHIC_SWAP
+#include <linux/kgsl_swap.h>
+#include <linux/page-flags.h>
+#endif
 
 static struct bio *get_swap_bio(gfp_t gfp_flags,
 				struct page *page, bio_end_io_t end_io)
@@ -72,6 +80,19 @@ void end_swap_bio_write(struct bio *bio)
 	end_page_writeback(page);
 	bio_put(bio);
 }
+
+#ifdef CONFIG_GRAPHIC_SWAP
+void end_swap_bio_write_sync(struct bio *bio)
+{
+	struct page *page = bio_first_page_all(bio);
+	if (bio->bi_status) {
+		kgsl_trace_printk("bi_status:%u", bio->bi_status);
+	}
+	end_swap_bio_write(bio);
+	__ClearPageWriteback(page);
+    complete(bio->bi_private);
+}
+#endif
 
 static void swap_slot_free_notify(struct page *page)
 {
@@ -247,8 +268,13 @@ bad_bmap:
 int swap_writepage(struct page *page, struct writeback_control *wbc)
 {
 	int ret = 0;
+#ifdef CONFIG_GRAPHIC_SWAP
+    int compound = wbc->for_compound;
 
+	if (!compound && try_to_free_swap(page)) {
+#else
 	if (try_to_free_swap(page)) {
+#endif
 		unlock_page(page);
 		goto out;
 	}
@@ -258,7 +284,12 @@ int swap_writepage(struct page *page, struct writeback_control *wbc)
 		end_page_writeback(page);
 		goto out;
 	}
+#ifdef CONFIG_GRAPHIC_SWAP
+	ret = __swap_writepage(page, wbc, compound ?
+			end_swap_bio_write_sync : end_swap_bio_write);
+#else
 	ret = __swap_writepage(page, wbc, end_swap_bio_write);
+#endif
 out:
 	return ret;
 }
@@ -283,6 +314,11 @@ int __swap_writepage(struct page *page, struct writeback_control *wbc,
 	struct bio *bio;
 	int ret;
 	struct swap_info_struct *sis = page_swap_info(page);
+
+#ifdef CONFIG_GRAPHIC_SWAP
+	DECLARE_COMPLETION_ONSTACK(done);
+	int sync = wbc->for_compound;
+#endif
 
 	VM_BUG_ON_PAGE(!PageSwapCache(page), page);
 	if (sis->flags & SWP_FILE) {
@@ -340,13 +376,27 @@ int __swap_writepage(struct page *page, struct writeback_control *wbc,
 		ret = -ENOMEM;
 		goto out;
 	}
+ 
+#ifdef CONFIG_GRAPHIC_SWAP
+	if (sync)
+		bio->bi_private = &done;
+#endif
+
 	bio->bi_opf = REQ_OP_WRITE | REQ_SWAP | wbc_to_write_flags(wbc);
 	bio_associate_blkcg_from_page(bio, page);
 	count_swpout_vm_event(page);
 	count_vm_events(STORAGE_SWAP_OUT, hpage_nr_pages(page));
+#ifdef CONFIG_GRAPHIC_SWAP
+	set_page_writeback(sync ? compound_head(page) : page);
+#else
 	set_page_writeback(page);
+#endif
 	unlock_page(page);
 	submit_bio(bio);
+#ifdef CONFIG_GRAPHIC_SWAP
+	if (sync)
+		wait_for_completion_io(&done);
+#endif
 out:
 	return ret;
 }

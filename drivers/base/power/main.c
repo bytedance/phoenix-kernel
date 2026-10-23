@@ -15,6 +15,9 @@
  * A separate list is used for keeping track of power info, because the power
  * domain dependencies may differ from the ancestral dependencies that the
  * subsystem list maintains.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/device.h>
@@ -1733,6 +1736,7 @@ static int __device_suspend(struct device *dev, pm_message_t state, bool async)
 		pm_get_active_wakeup_sources(suspend_abort,
 			MAX_SUSPEND_ABORT_LEN);
 		log_suspend_abort_reason("%s_%s",suspend_abort,"main");
+		pr_info("%s %s_%s",__func__, suspend_abort,"main");
 		dev->power.direct_complete = false;
 		async_error = -EBUSY;
 		goto Complete;

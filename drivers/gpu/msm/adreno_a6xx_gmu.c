@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 /* soc/qcom/cmd-db.h needs types.h */
@@ -378,15 +381,7 @@ static int a6xx_gmu_start(struct kgsl_device *device)
 	if (timed_poll_check(device,
 			A6XX_GMU_CM3_FW_INIT_RESULT,
 			val, GMU_START_TIMEOUT, mask)) {
-		u32 val;
-
-		/*
-		 * The breadcrumb is written to a gmu virtual mapping
-		 * which points to dtcm byte offset 0x3fdc.
-		 */
-		gmu_core_regread(device,
-			A6XX_GMU_CM3_DTCM_START + (0x3fdc >> 2), &val);
-		dev_err(&gmu->pdev->dev, "GMU doesn't boot: 0x%x\n", val);
+		dev_err(&gmu->pdev->dev, "GMU doesn't boot\n");
 
 		return -ETIMEDOUT;
 	}
@@ -1430,14 +1425,14 @@ static int a6xx_gmu_ifpc_store(struct kgsl_device *device,
 			requested_idle_level = GPU_HW_ACTIVE;
 	}
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	/* Power down the GPU before changing the idle level */
 	kgsl_pwrctrl_change_state(device, KGSL_STATE_SUSPEND);
 	gmu->idle_level = requested_idle_level;
 	kgsl_pwrctrl_change_state(device, KGSL_STATE_SLUMBER);
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return 0;
 }

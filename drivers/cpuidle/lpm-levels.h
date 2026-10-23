@@ -2,6 +2,9 @@
 
 /*
  * Copyright (c) 2014-2019, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <soc/qcom/pm.h>
@@ -40,6 +43,7 @@ struct lpm_cpu_level {
 struct lpm_cpu {
 	struct list_head list;
 	struct cpumask related_cpus;
+	struct cpumask disallowed_cpus;
 	struct lpm_cpu_level levels[NR_LPM_LEVELS];
 	int nlevels;
 	unsigned int psci_mode_shift;

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include "msm_cvp.h"
@@ -1312,15 +1315,36 @@ exit:
 	kmem_cache_free(cvp_driver->fence_data_cache, fence_thread_data);
 	inst->cur_cmd_type = 0;
 	cvp_put_inst(inst);
+#ifdef __CAMERA_EDITOR__
+	return rc;
+#else
 	do_exit(rc);
+#endif
 }
+
+#ifdef __CAMERA_EDITOR__
+static void cvp_thread_fence_run_wrapper(struct kthread_work* work)
+{
+	struct msm_cvp_inst* inst = container_of(work, struct msm_cvp_inst, cvp_thread_work);
+	if(inst->p_data)
+	{
+		msm_cvp_thread_fence_run(inst->p_data);
+	}
+}
+#endif
 
 static int msm_cvp_session_process_hfi_fence(
 	struct msm_cvp_inst *inst,
 	struct cvp_kmd_arg *arg)
 {
+#ifdef __CAMERA_EDITOR__
+	u64 idx;
+	static atomic64_t atom_counter;
+#endif
 	static int thread_num;
+#ifndef __CAMERA_EDITOR__
 	struct task_struct *thread;
+#endif
 	int rc = 0;
 	char thread_fence_name[32];
 	int pkt_idx;
@@ -1395,6 +1419,14 @@ static int msm_cvp_session_process_hfi_fence(
 	fence_thread_data->arg_type = arg->type;
 	snprintf(thread_fence_name, sizeof(thread_fence_name),
 				"thread_fence_%d", thread_num);
+
+#ifdef __CAMERA_EDITOR__
+	idx = atomic64_inc_return(&atom_counter);
+	idx %= POOL_SIZE;
+	inst->p_data = (void *)fence_thread_data;
+	kthread_queue_work(&inst->cvp_thread_worker[idx], &inst->cvp_thread_work);
+	atomic64_inc(&inst->core->kernel_trans_id);
+#else
 	thread = kthread_run(msm_cvp_thread_fence_run,
 			fence_thread_data, thread_fence_name);
 	if (!thread) {
@@ -1403,6 +1435,7 @@ static int msm_cvp_session_process_hfi_fence(
 		goto free_and_exit;
 	}
 
+#endif
 	return 0;
 
 free_and_exit:
@@ -2280,6 +2313,9 @@ int msm_cvp_handle_syscall(struct msm_cvp_inst *inst, struct cvp_kmd_arg *arg)
 
 int msm_cvp_session_deinit(struct msm_cvp_inst *inst)
 {
+#ifdef __CAMERA_EDITOR__
+	int i = 0;
+#endif
 	int rc = 0;
 	struct cvp_hal_session *session;
 	struct msm_cvp_internal_buffer *cbuf, *dummy;
@@ -2356,6 +2392,13 @@ int msm_cvp_session_deinit(struct msm_cvp_inst *inst)
 		kmem_cache_free(cvp_driver->frame_cache, frame);
 	}
 	mutex_unlock(&inst->frames.lock);
+#ifdef __CAMERA_EDITOR__
+	for(i = 0; i < POOL_SIZE; i++)
+	{
+		kthread_flush_worker(&inst->cvp_thread_worker[i]);
+		kthread_stop(inst->created_thread[i]);
+	}
+#endif
 
 	return rc;
 }
@@ -2363,6 +2406,10 @@ int msm_cvp_session_deinit(struct msm_cvp_inst *inst)
 int msm_cvp_session_init(struct msm_cvp_inst *inst)
 {
 	int rc = 0;
+#ifdef __CAMERA_EDITOR__
+	int i = 0;
+	char thread_name[TASK_COMM_LEN];
+#endif
 
 	if (!inst) {
 		dprintk(CVP_ERR, "%s: invalid params\n", __func__);
@@ -2387,5 +2434,17 @@ int msm_cvp_session_init(struct msm_cvp_inst *inst)
 	inst->prop.is_secure = 0;
 	inst->prop.dsp_mask = 0;
 
+#ifdef __CAMERA_EDITOR__
+	kthread_init_work(&inst->cvp_thread_work, cvp_thread_fence_run_wrapper);
+
+	for(i = 0; i < POOL_SIZE; i++)
+	{
+		kthread_init_worker(&inst->cvp_thread_worker[i]);
+
+		snprintf(thread_name, sizeof(thread_name),
+					"pico_custom_%d", i);
+		inst->created_thread[i] = kthread_run(kthread_worker_fn, &inst->cvp_thread_worker[i],thread_name);
+	}
+#endif
 	return rc;
 }

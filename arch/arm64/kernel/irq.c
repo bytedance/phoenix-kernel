@@ -19,6 +19,9 @@
  *
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/kernel_stat.h>
@@ -31,6 +34,7 @@
 #include <linux/vmalloc.h>
 #include <asm/vmap_stack.h>
 #include <asm/scs.h>
+#include <asm/stacktrace.h>
 #include <asm/exception.h>
 
 unsigned long irq_err_count;
@@ -54,7 +58,20 @@ static void ____do_softirq(struct pt_regs *regs)
 
 void do_softirq_own_stack(void)
 {
-	call_on_irq_stack(NULL, ____do_softirq);
+	CALL_ON_IRQ_STACK1(NULL, ____do_softirq);
+}
+
+bool suitable_to_call_on_irq_stack(unsigned long sp)
+{
+	/* for irq and do_softirq */
+	if (!in_task())
+		return false;
+	/* avoid the call_on_irq_stack called recursively, which could pass !in_task() check*/
+	if (on_irq_stack(sp, NULL))
+		return false;
+	if (on_overflow_stack(sp, NULL))
+		return false;
+	return true;
 }
 
 #ifdef CONFIG_VMAP_STACK

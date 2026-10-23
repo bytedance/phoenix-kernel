@@ -16,6 +16,9 @@
  *  Wendling.
  * The list_for_each() macro wasn't appropriate for the sysctl loop.
  *  Removed it and replaced it with older style, 03/23/00, Bill Wendling
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/module.h>
@@ -1575,6 +1578,17 @@ static struct ctl_table kern_table[] = {
 		.mode		= 0666,
 		.proc_handler	= swap_budget_handler,
 	},
+#ifdef CONFIG_PROC_SCHED_METRICS
+	{
+		.procname	= "sched_metrics_enable",
+		.data		= NULL, /* filled in by handler */
+		.maxlen		= sizeof(unsigned int),
+		.mode		= 0644,
+		.proc_handler	= sysctl_sched_metrics_enable,
+		.extra1		= &zero,
+		.extra2		= &one,
+	},
+#endif
 	{ }
 };
 

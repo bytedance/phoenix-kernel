@@ -19,13 +19,18 @@
  *
  *  Adaptive scheduling granularity, math enhancements by Peter Zijlstra
  *  Copyright (C) 2007 Red Hat, Inc., Peter Zijlstra
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #include "sched.h"
 
 #include <trace/events/sched.h>
 
 #include "walt.h"
-
+#ifdef CONFIG_CPUSET_PROMOTION
+#include "cpuset_promotion.h"
+#endif
 #ifdef CONFIG_SMP
 static inline bool task_fits_max(struct task_struct *p, int cpu);
 #endif /* CONFIG_SMP */
@@ -550,21 +555,39 @@ static void update_min_vruntime(struct cfs_rq *cfs_rq)
 
 	u64 vruntime = cfs_rq->min_vruntime;
 
+#ifdef CONFIG_CPUSET_PROMOTION
+	if (curr && !curr->soft_migrate) {
+		if (curr->on_rq)
+			vruntime = curr->vruntime;
+		else
+			curr = NULL;
+	}
+#else
 	if (curr) {
 		if (curr->on_rq)
 			vruntime = curr->vruntime;
 		else
 			curr = NULL;
 	}
+#endif
 
 	if (leftmost) { /* non-empty tree */
 		struct sched_entity *se;
 		se = rb_entry(leftmost, struct sched_entity, run_node);
 
-		if (!curr)
-			vruntime = se->vruntime;
-		else
-			vruntime = min_vruntime(vruntime, se->vruntime);
+#ifdef CONFIG_CPUSET_PROMOTION
+		if (!se->soft_migrate) {
+			if (!curr)
+				vruntime = se->vruntime;
+			else
+				vruntime = min_vruntime(vruntime, se->vruntime);
+		}
+#else
+	if (!curr)
+		vruntime = se->vruntime;
+	else
+		vruntime = min_vruntime(vruntime, se->vruntime);
+#endif
 	}
 
 	/* ensure we never gain time by being placed backwards. */
@@ -707,22 +730,61 @@ static u64 __sched_period(unsigned long nr_running)
  */
 static u64 sched_slice(struct cfs_rq *cfs_rq, struct sched_entity *se)
 {
+#ifdef CONFIG_CPUSET_PROMOTION
+	u64 slice;
+	if ((cfs_rq->nr_running - cfs_rq->soft_migrate_nr_running)> 0) {
+		slice = __sched_period(cfs_rq->nr_running - cfs_rq->soft_migrate_nr_running + !se->on_rq);
+	} else {
+		slice = __sched_period(cfs_rq->nr_running + !se->on_rq);
+	}
+#else
 	u64 slice = __sched_period(cfs_rq->nr_running + !se->on_rq);
+#endif
+
 
 	for_each_sched_entity(se) {
 		struct load_weight *load;
 		struct load_weight lw;
+#ifdef CONFIG_CPUSET_PROMOTION
+		struct load_weight *soft_migrate_load;
+		struct load_weight soft_migrate_lw;
+#endif
 
 		cfs_rq = cfs_rq_of(se);
 		load = &cfs_rq->load;
+#ifdef CONFIG_CPUSET_PROMOTION
+		soft_migrate_load = &cfs_rq->soft_migrate_load;
+#endif
 
 		if (unlikely(!se->on_rq)) {
 			lw = cfs_rq->load;
+#ifdef CONFIG_CPUSET_PROMOTION
+			soft_migrate_lw = cfs_rq->soft_migrate_load;
+#endif
 
 			update_load_add(&lw, se->load.weight);
 			load = &lw;
+
+#ifdef CONFIG_CPUSET_PROMOTION
+			if (se->soft_migrate)
+				update_load_add(&soft_migrate_lw, se->load.weight);
+				soft_migrate_load = &soft_migrate_lw;
+#endif
 		}
+
+#ifdef CONFIG_CPUSET_PROMOTION
+		if ((cfs_rq->nr_running - cfs_rq->soft_migrate_nr_running) > 0) {
+			struct load_weight origin_load;
+			origin_load.weight = load->weight - soft_migrate_load->weight;
+			origin_load.inv_weight = load->inv_weight - soft_migrate_load->inv_weight;
+			slice = __calc_delta(slice, se->load.weight, &origin_load);
+		} else {
+			slice = __calc_delta(slice, se->load.weight, load);
+		}
+#else
 		slice = __calc_delta(slice, se->load.weight, load);
+#endif
+
 	}
 	return slice;
 }
@@ -2806,6 +2868,10 @@ static void
 account_entity_enqueue(struct cfs_rq *cfs_rq, struct sched_entity *se)
 {
 	update_load_add(&cfs_rq->load, se->load.weight);
+#ifdef CONFIG_CPUSET_PROMOTION
+	if (se->soft_migrate)
+		update_load_add(&cfs_rq->soft_migrate_load, se->load.weight);
+#endif
 	if (!parent_entity(se))
 		update_load_add(&rq_of(cfs_rq)->load, se->load.weight);
 #ifdef CONFIG_SMP
@@ -2814,6 +2880,10 @@ account_entity_enqueue(struct cfs_rq *cfs_rq, struct sched_entity *se)
 
 		account_numa_enqueue(rq, task_of(se));
 		list_add(&se->group_node, &rq->cfs_tasks);
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+		if (se->soft_migrate)
+			rq->promotion_task_count++;
+#endif
 	}
 #endif
 	cfs_rq->nr_running++;
@@ -2823,12 +2893,20 @@ static void
 account_entity_dequeue(struct cfs_rq *cfs_rq, struct sched_entity *se)
 {
 	update_load_sub(&cfs_rq->load, se->load.weight);
+#ifdef CONFIG_CPUSET_PROMOTION
+	if (se->soft_migrate)
+		update_load_sub(&cfs_rq->soft_migrate_load, se->load.weight);
+#endif
 	if (!parent_entity(se))
 		update_load_sub(&rq_of(cfs_rq)->load, se->load.weight);
 #ifdef CONFIG_SMP
 	if (entity_is_task(se)) {
 		account_numa_dequeue(rq_of(cfs_rq), task_of(se));
 		list_del_init(&se->group_node);
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+		if (se->soft_migrate)
+			rq_of(cfs_rq)->promotion_task_count--;
+#endif
 	}
 #endif
 	cfs_rq->nr_running--;
@@ -2888,7 +2966,7 @@ dequeue_runnable_load_avg(struct cfs_rq *cfs_rq, struct sched_entity *se)
 
 	sub_positive(&cfs_rq->avg.runnable_load_avg, se->avg.runnable_load_avg);
 	sub_positive(&cfs_rq->avg.runnable_load_sum,
-		     se_runnable(se) * se->avg.runnable_load_sum);
+			se_runnable(se) * se->avg.runnable_load_sum);
 }
 
 static inline void
@@ -3607,6 +3685,10 @@ static void attach_entity_load_avg(struct cfs_rq *cfs_rq, struct sched_entity *s
 
 	enqueue_load_avg(cfs_rq, se);
 	cfs_rq->avg.util_avg += se->avg.util_avg;
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	if (unlikely(se->soft_migrate))
+		cfs_rq->avg.util_avg_cpusetpromotion += se->avg.util_avg;
+#endif
 	cfs_rq->avg.util_sum += se->avg.util_sum;
 
 	add_tg_cfs_propagate(cfs_rq, se->avg.load_sum);
@@ -3628,6 +3710,10 @@ static void detach_entity_load_avg(struct cfs_rq *cfs_rq, struct sched_entity *s
 {
 	dequeue_load_avg(cfs_rq, se);
 	sub_positive(&cfs_rq->avg.util_avg, se->avg.util_avg);
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	if (unlikely(se->soft_migrate))
+		sub_positive(&cfs_rq->avg.util_avg_cpusetpromotion, se->avg.util_avg);
+#endif
 	sub_positive(&cfs_rq->avg.util_sum, se->avg.util_sum);
 
 	add_tg_cfs_propagate(cfs_rq, -se->avg.load_sum);
@@ -3730,7 +3816,6 @@ void remove_entity_load_avg(struct sched_entity *se)
 	 */
 
 	sync_entity_load_avg(se);
-
 	raw_spin_lock_irqsave(&cfs_rq->removed.lock, flags);
 	++cfs_rq->removed.nr;
 	cfs_rq->removed.util_avg	+= se->avg.util_avg;
@@ -3779,6 +3864,14 @@ static inline void util_est_enqueue(struct cfs_rq *cfs_rq,
 	enqueued += (_task_util_est(p) | UTIL_AVG_UNCHANGED);
 	WRITE_ONCE(cfs_rq->avg.util_est.enqueued, enqueued);
 
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	if (unlikely(p->se.soft_migrate)) {
+		enqueued  = cfs_rq->avg.util_est.enqueued_cpusetpromotion;
+		enqueued += (_task_util_est(p) | UTIL_AVG_UNCHANGED);
+		WRITE_ONCE(cfs_rq->avg.util_est.enqueued_cpusetpromotion, enqueued);
+	}
+#endif
+
 	/* Update plots for Task and CPU estimated utilization */
 	trace_sched_util_est_task(p, &p->se.avg);
 	trace_sched_util_est_cpu(cpu_of(rq_of(cfs_rq)), cfs_rq);
@@ -3813,6 +3906,14 @@ util_est_dequeue(struct cfs_rq *cfs_rq, struct task_struct *p, bool task_sleep)
 			     (_task_util_est(p) | UTIL_AVG_UNCHANGED));
 	WRITE_ONCE(cfs_rq->avg.util_est.enqueued, ue.enqueued);
 
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	if (unlikely(p->se.soft_migrate)) {
+		ue.enqueued  = cfs_rq->avg.util_est.enqueued_cpusetpromotion;
+		ue.enqueued -= min_t(unsigned int, ue.enqueued,
+			     (_task_util_est(p) | UTIL_AVG_UNCHANGED));
+		WRITE_ONCE(cfs_rq->avg.util_est.enqueued_cpusetpromotion, ue.enqueued);
+	}
+#endif
 	/* Update plots for CPU's estimated utilization */
 	trace_sched_util_est_cpu(cpu_of(rq_of(cfs_rq)), cfs_rq);
 
@@ -3946,6 +4047,11 @@ struct find_best_target_env {
 	bool is_rtg;
 	bool boosted;
 	bool strict_max;
+#ifdef CONFIG_CPUSET_PROMOTION
+	cpumask_t promotion_mask;
+	bool skip_compare_prev_energy;
+	int cpuset_promotion;
+#endif
 };
 
 static inline bool prefer_spread_on_idle(int cpu)
@@ -4189,8 +4295,20 @@ enqueue_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
 	 * placed in the past could significantly boost this task to the
 	 * fairness detriment of existing tasks.
 	 */
-	if (renorm && !curr)
+	if (renorm && !curr) {
 		se->vruntime += cfs_rq->min_vruntime;
+#ifdef CONFIG_CPUSET_PROMOTION
+		if (flags & ENQUEUE_MIGRATED) {
+			if (se->soft_migrate_state == 1) {
+				se->vruntime += SOFT_MIGRATE_DELTA;
+				se->soft_migrate_state = 0;
+			} else if (se->soft_migrate_state == 2) {
+				se->vruntime -= SOFT_MIGRATE_DELTA;
+				se->soft_migrate_state = 0;
+			}
+		}
+#endif
+	}
 
 	/*
 	 * When enqueuing a sched_entity, we must:
@@ -4769,6 +4887,9 @@ static void throttle_cfs_rq(struct cfs_rq *cfs_rq)
 	rcu_read_unlock();
 
 	task_delta = cfs_rq->h_nr_running;
+#ifdef CONFIG_CPUSET_PROMOTION
+	soft_task_delta = cfs_rq->soft_migrate_nr_running;
+#endif
 	for_each_sched_entity(se) {
 		struct cfs_rq *qcfs_rq = cfs_rq_of(se);
 		/* throttled entity or throttle-on-deactivate */
@@ -4778,6 +4899,9 @@ static void throttle_cfs_rq(struct cfs_rq *cfs_rq)
 		if (dequeue)
 			dequeue_entity(qcfs_rq, se, DEQUEUE_SLEEP);
 		qcfs_rq->h_nr_running -= task_delta;
+#ifdef CONFIG_CPUSET_PROMOTION
+		qcfs_rq->soft_migrate_nr_running -= soft_task_delta;
+#endif
 		walt_dec_throttled_cfs_rq_stats(&qcfs_rq->walt_stats, cfs_rq);
 
 		if (qcfs_rq->load.weight)
@@ -4841,6 +4965,9 @@ void unthrottle_cfs_rq(struct cfs_rq *cfs_rq)
 		return;
 
 	task_delta = cfs_rq->h_nr_running;
+#ifdef CONFIG_CPUSET_PROMOTION
+	soft_task_delta = cfs_rq->soft_migrate_nr_running;
+#endif
 	for_each_sched_entity(se) {
 		if (se->on_rq)
 			enqueue = 0;
@@ -4849,6 +4976,9 @@ void unthrottle_cfs_rq(struct cfs_rq *cfs_rq)
 		if (enqueue)
 			enqueue_entity(cfs_rq, se, ENQUEUE_WAKEUP);
 		cfs_rq->h_nr_running += task_delta;
+#ifdef CONFIG_CPUSET_PROMOTION
+		cfs_rq->soft_migrate_nr_running += soft_task_delta;
+#endif
 		walt_inc_throttled_cfs_rq_stats(&cfs_rq->walt_stats, tcfs_rq);
 
 		if (cfs_rq_throttled(cfs_rq))
@@ -5532,6 +5662,10 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 		if (cfs_rq_throttled(cfs_rq))
 			break;
 		cfs_rq->h_nr_running++;
+#ifdef CONFIG_CPUSET_PROMOTION
+		if (se->soft_migrate)
+			cfs_rq->soft_migrate_nr_running++;
+#endif
 		walt_inc_cfs_rq_stats(cfs_rq, p);
 
 		flags = ENQUEUE_WAKEUP;
@@ -5540,6 +5674,10 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 	for_each_sched_entity(se) {
 		cfs_rq = cfs_rq_of(se);
 		cfs_rq->h_nr_running++;
+#ifdef CONFIG_CPUSET_PROMOTION
+		if (se->soft_migrate)
+			cfs_rq->soft_migrate_nr_running++;
+#endif
 		walt_inc_cfs_rq_stats(cfs_rq, p);
 
 		if (cfs_rq_throttled(cfs_rq))
@@ -5607,6 +5745,10 @@ static void dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 		if (cfs_rq_throttled(cfs_rq))
 			break;
 		cfs_rq->h_nr_running--;
+#ifdef CONFIG_CPUSET_PROMOTION
+		if (se->soft_migrate)
+			cfs_rq->soft_migrate_nr_running--;
+#endif
 		walt_dec_cfs_rq_stats(cfs_rq, p);
 
 		/* Don't dequeue parent if it has other entities besides us */
@@ -5627,6 +5769,10 @@ static void dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 	for_each_sched_entity(se) {
 		cfs_rq = cfs_rq_of(se);
 		cfs_rq->h_nr_running--;
+#ifdef CONFIG_CPUSET_PROMOTION
+		if (se->soft_migrate)
+			cfs_rq->soft_migrate_nr_running--;
+#endif
 		walt_dec_cfs_rq_stats(cfs_rq, p);
 
 		if (cfs_rq_throttled(cfs_rq))
@@ -6812,6 +6958,101 @@ static unsigned long cpu_util_without(int cpu, struct task_struct *p)
 	return min_t(unsigned long, util, capacity_orig_of(cpu));
 }
 
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+static unsigned long cpu_util_without_and_nopromotion(int cpu, struct task_struct *p)
+{
+#ifndef CONFIG_SCHED_WALT
+	struct cfs_rq *cfs_rq;
+#endif
+	unsigned int util;
+
+#ifdef CONFIG_SCHED_WALT
+	/*
+	 * WALT does not decay idle tasks in the same manner
+	 * as PELT, so it makes little sense to subtract task
+	 * utilization from cpu utilization. Instead just use
+	 * cpu_util for this case.
+	 */
+	if (p->state == TASK_WAKING)
+		return cpu_util_nopromotion(cpu);
+#endif
+
+	/* Task has no contribution or is new */
+	if (cpu != task_cpu(p) || !READ_ONCE(p->se.avg.last_update_time))
+		return cpu_util_nopromotion(cpu);
+
+#ifdef CONFIG_SCHED_WALT
+	util = max_t(long, cpu_util_nopromotion(cpu) - task_util(p), 0);
+#else
+	cfs_rq = &cpu_rq(cpu)->cfs;
+	util = READ_ONCE(cfs_rq->avg.util_avg_cpusetpromotion);
+
+	/* Discount task's util from CPU's util */
+	util -= min_t(unsigned int, util, task_util(p));
+
+	/*
+	 * Covered cases:
+	 *
+	 * a) if *p is the only task sleeping on this CPU, then:
+	 *      cpu_util (== task_util) > util_est (== 0)
+	 *    and thus we return:
+	 *      cpu_util_without = (cpu_util - task_util) = 0
+	 *
+	 * b) if other tasks are SLEEPING on this CPU, which is now exiting
+	 *    IDLE, then:
+	 *      cpu_util >= task_util
+	 *      cpu_util > util_est (== 0)
+	 *    and thus we discount *p's blocked utilization to return:
+	 *      cpu_util_without = (cpu_util - task_util) >= 0
+	 *
+	 * c) if other tasks are RUNNABLE on that CPU and
+	 *      util_est > cpu_util
+	 *    then we use util_est since it returns a more restrictive
+	 *    estimation of the spare capacity on that CPU, by just
+	 *    considering the expected utilization of tasks already
+	 *    runnable on that CPU.
+	 *
+	 * Cases a) and b) are covered by the above code, while case c) is
+	 * covered by the following code when estimated utilization is
+	 * enabled.
+	 */
+	if (sched_feat(UTIL_EST)) {
+		unsigned int estimated = max_t(unsigned int, READ_ONCE(cfs_rq->avg.util_est.enqueued) - 
+				READ_ONCE(cfs_rq->avg.util_est.enqueued_cpusetpromotion), 0);
+
+		/*
+		 * Despite the following checks we still have a small window
+		 * for a possible race, when an execl's select_task_rq_fair()
+		 * races with LB's detach_task():
+		 *
+		 *   detach_task()
+		 *     p->on_rq = TASK_ON_RQ_MIGRATING;
+		 *     ---------------------------------- A
+		 *     deactivate_task()                   \
+		 *       dequeue_task()                     + RaceTime
+		 *         util_est_dequeue()              /
+		 *     ---------------------------------- B
+		 *
+		 * The additional check on "current == p" it's required to
+		 * properly fix the execl regression and it helps in further
+		 * reducing the chances for the above race.
+		 */
+		if (unlikely(task_on_rq_queued(p) || current == p)) {
+			estimated -= min_t(unsigned int, estimated,
+					   (_task_util_est(p) | UTIL_AVG_UNCHANGED));
+		}
+		util = max(util, estimated);
+	}
+#endif
+
+	/*
+	 * Utilization (estimated) can exceed the CPU capacity, thus let's
+	 * clamp to the maximum CPU capacity to ensure consistency with
+	 * the cpu_util call.
+	 */
+	return min_t(unsigned long, util, capacity_orig_of(cpu));
+}
+#endif
 /*
  * Returns the current capacity of cpu after applying both
  * cpu and freq scaling.
@@ -6945,7 +7186,10 @@ static void find_best_target(struct sched_domain *sd, cpumask_t *cpus,
 	int isolated_candidate = -1;
 	unsigned int target_nr_rtg_high_prio = UINT_MAX;
 	bool rtg_high_prio_task = task_rtg_high_prio(p);
-
+#ifdef CONFIG_CPUSET_PROMOTION
+	cpumask_t tmask;
+	int cpuset_promotion = fbt_env->cpuset_promotion;
+#endif
 	/*
 	 * In most cases, target_capacity tracks capacity_orig of the most
 	 * energy efficient CPU candidate, thus requiring to minimise
@@ -6981,16 +7225,30 @@ static void find_best_target(struct sched_domain *sd, cpumask_t *cpus,
 			goto target;
 		}
 	}
-
+#ifdef CONFIG_CPUSET_PROMOTION
+	if (unlikely(cpuset_promotion == CPUSET_PROMOTION_IDLE_SLICE || cpuset_promotion == CPUSET_PROMOTION_PERF_FIRST)) {
+		cpumask_or(&tmask, &p->cpus_allowed, &fbt_env->promotion_mask);
+	}
+	else {
+		tmask = p->cpus_allowed;
+	}
+#endif
 	/* Scan CPUs in all SDs */
 	sg = start_sd->groups;
 	do {
+#ifdef CONFIG_CPUSET_PROMOTION
+		for_each_cpu_and(i, &tmask, sched_group_span(sg)) {
+#else
 		for_each_cpu_and(i, &p->cpus_allowed, sched_group_span(sg)) {
+#endif
 			unsigned long capacity_curr = capacity_curr_of(i);
 			unsigned long capacity_orig = capacity_orig_of(i);
 			unsigned long wake_util, new_util, new_util_cuml;
 			long spare_cap;
 			int idle_idx = INT_MAX;
+#ifdef CONFIG_CPUSET_PROMOTION
+			bool is_promotion_cpu = false;
+#endif
 
 			trace_sched_cpu_util(i);
 
@@ -7013,17 +7271,40 @@ static void find_best_target(struct sched_domain *sd, cpumask_t *cpus,
 
 			if (fbt_env->skip_cpu == i)
 				continue;
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+			if (unlikely(cpuset_promotion == CPUSET_PROMOTION_IDLE_SLICE && cpu_rq(i)->promotion_task_count >= CPUSET_PROMOTION_TASK_MAX)) {
+				continue;
+			}
+#endif
 
+#ifdef CONFIG_CPUSET_PROMOTION
+			if (!cpumask_test_cpu(i, &p->cpus_allowed)) {
+				is_promotion_cpu = true;
+			}
+#endif
 			/*
 			 * p's blocked utilization is still accounted for on prev_cpu
 			 * so prev_cpu will receive a negative bias due to the double
 			 * accounting. However, the blocked utilization may be zero.
 			 */
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+			/* p is not promotion task wake_util of candidate cpu should substract promotion tasks' util*/
+			if (unlikely(cpu_rq(i)->promotion_task_count > 0 && cpuset_promotion == 0)) {
+				wake_util = cpu_util_without_and_nopromotion(i, p);
+			}
+			else {
+				wake_util = cpu_util_without(i, p);
+			}
+#else
 			wake_util = cpu_util_without(i, p);
+#endif
 			new_util = wake_util + task_util_est(p);
 			spare_wake_cap = capacity_orig - wake_util;
-
+#ifdef CONFIG_CPUSET_PROMOTION
+			if (spare_wake_cap > most_spare_wake_cap && likely(!is_promotion_cpu)) {
+#else
 			if (spare_wake_cap > most_spare_wake_cap) {
+#endif
 				most_spare_wake_cap = spare_wake_cap;
 				most_spare_cap_cpu = i;
 			}
@@ -7036,11 +7317,32 @@ static void find_best_target(struct sched_domain *sd, cpumask_t *cpus,
 			 * task. If so, add just the boost-utilization to
 			 * the cumulative demand of the cpu.
 			 */
+			/* p is not promotion task wake_util of candidate cpu should substract promotion tasks' util*/
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+			if (task_in_cum_window_demand(cpu_rq(i), p)) {
+				if (unlikely(cpu_rq(i)->promotion_task_count > 0 && cpuset_promotion == 0)) {
+					new_util_cuml = cpu_util_cum_nopromotion(i, 0) +
+						min_util - task_util(p);
+				}
+				else {
+					new_util_cuml = cpu_util_cum(i, 0) +
+						min_util - task_util(p);
+				}
+			}
+			else {
+				if (unlikely(cpu_rq(i)->promotion_task_count > 0 && cpuset_promotion == 0)) {
+					new_util_cuml = cpu_util_cum_nopromotion(i, 0) + min_util;
+				}
+				else
+					new_util_cuml = cpu_util_cum(i, 0) + min_util;
+			}
+#else
 			if (task_in_cum_window_demand(cpu_rq(i), p))
 				new_util_cuml = cpu_util_cum(i, 0) +
 						min_util - task_util(p);
 			else
 				new_util_cuml = cpu_util_cum(i, 0) + min_util;
+#endif
 
 			/*
 			 * Ensure minimum capacity to grant the required boost.
@@ -7050,7 +7352,6 @@ static void find_best_target(struct sched_domain *sd, cpumask_t *cpus,
 			new_util = max(min_util, new_util);
 			if (new_util > capacity_orig)
 				continue;
-
 			/*
 			 * Pre-compute the maximum possible capacity we expect
 			 * to have available on this CPU once the task is
@@ -7223,7 +7524,11 @@ static void find_best_target(struct sched_domain *sd, cpumask_t *cpus,
 			 */
 			if (p->state == TASK_RUNNING)
 				continue;
-
+#ifdef CONFIG_CPUSET_PROMOTION
+			if (unlikely(cpuset_promotion == CPUSET_PROMOTION_IDLE_SLICE && is_promotion_cpu)) {
+				continue;
+			}
+#endif
 			/*
 			 * Case C) Non latency sensitive tasks on ACTIVE CPUs.
 			 *
@@ -7265,7 +7570,6 @@ static void find_best_target(struct sched_domain *sd, cpumask_t *cpus,
 				if (spare_cap < target_max_spare_cap)
 					continue;
 			}
-
 			target_max_spare_cap = spare_cap;
 			target_capacity = capacity_orig;
 			target_nr_rtg_high_prio = walt_nr_rtg_high_prio(i);
@@ -7296,7 +7600,17 @@ static void find_best_target(struct sched_domain *sd, cpumask_t *cpus,
 			!is_full_throttle_boost() ||
 			(fbt_env->placement_boost == SCHED_BOOST_ON_BIG &&
 				!next_group_higher_cap)))
+#ifdef CONFIG_CPUSET_PROMOTION
+		{
+			if (unlikely(cpuset_promotion == CPUSET_PROMOTION_IDLE_SLICE) && best_idle_cpu != -1 && !cpumask_test_cpu(best_idle_cpu, &p->cpus_allowed)) {
+				target_cpu = -1;
+				fbt_env->skip_compare_prev_energy = true;
+			}
 			break;
+		}
+#else
+			break;
+#endif
 
 		/*
 		 * if we are in prefer_idle and have found an idle cpu,
@@ -7754,7 +8068,22 @@ static int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 			(task_boost == TASK_BOOST_STRICT_MAX);
 		fbt_env.skip_cpu = is_many_wakeup(sibling_count_hint) ?
 				   cpu : -1;
-
+#ifdef CONFIG_CPUSET_PROMOTION
+		fbt_env.skip_compare_prev_energy = false;
+		if (unlikely(isTaskCpusetPromotion(p))) {
+			fbt_env.cpuset_promotion = CPUSET_PROMOTION_IDLE_SLICE;
+			fbt_env.promotion_mask = CPU_PROMOTION_MASK;
+		}
+		else if (unlikely(isTaskPerfFirst(p))) {
+			fbt_env.cpuset_promotion = CPUSET_PROMOTION_PERF_FIRST;
+			fbt_env.promotion_mask = CPU_PROMOTION_MASK;
+			fbt_env.boosted = true;
+		}
+		else {
+			fbt_env.cpuset_promotion = 0;
+			fbt_env.promotion_mask = CPU_MASK_NONE;
+		}
+#endif
 		find_best_target(NULL, candidates, p, &fbt_env);
 	} else {
 		select_cpu_candidates(sd, candidates, pd, p, prev_cpu);
@@ -7802,12 +8131,16 @@ static int find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 		best_energy_cpu = cpu;
 		goto unlock;
 	}
-
+#ifdef CONFIG_CPUSET_PROMOTION
+	if (!fbt_env.skip_compare_prev_energy) {
+#endif
 	if (cpumask_test_cpu(prev_cpu, &p->cpus_allowed))
 		prev_energy = best_energy = compute_energy(p, prev_cpu, pd);
 	else
 		prev_energy = best_energy = ULONG_MAX;
-
+#ifdef CONFIG_CPUSET_PROMOTION
+	}
+#endif
 	/* Select the best candidate energy-wise. */
 	for_each_cpu(cpu, candidates) {
 		if (cpu == prev_cpu)
@@ -8665,7 +8998,10 @@ static
 int can_migrate_task(struct task_struct *p, struct lb_env *env)
 {
 	int tsk_cache_hot;
-
+#ifdef CONFIG_CPUSET_PROMOTION_BALANCE
+	cpumask_t tmask;
+	bool cpuset_promotion = unlikely(isTaskCpusetPromotion(p) || isTaskPerfFirst(p));
+#endif
 	lockdep_assert_held(&env->src_rq->lock);
 
 	/*
@@ -8688,7 +9024,13 @@ int can_migrate_task(struct task_struct *p, struct lb_env *env)
 			!is_min_capacity_cpu(env->src_cpu))
 		return 0;
 
+#ifdef CONFIG_CPUSET_PROMOTION_BALANCE
+	if (unlikely(cpuset_promotion))
+		cpumask_or(&tmask, &p->cpus_allowed, &(CPU_PROMOTION_MASK));
+	if (unlikely(cpuset_promotion && !cpumask_test_cpu(env->dst_cpu, &tmask)) || (!cpuset_promotion && !cpumask_test_cpu(env->dst_cpu, &p->cpus_allowed))) {
+#else
 	if (!cpumask_test_cpu(env->dst_cpu, &p->cpus_allowed)) {
+#endif
 		int cpu;
 
 		schedstat_inc(p->se.statistics.nr_failed_migrations_affine);
@@ -8921,7 +9263,6 @@ redo:
 
 		detached++;
 		env->imbalance -= load;
-
 #ifdef CONFIG_PREEMPT
 		/*
 		 * NEWIDLE balancing is a source of latency, so preemptible
@@ -8957,7 +9298,6 @@ next:
 		env->loop = orig_loop;
 		goto redo;
 	}
-
 	/*
 	 * Right now, this is one of only two places we collect this stat
 	 * so we can safely collect detach_one_task() stats here rather
@@ -9925,7 +10265,6 @@ next_group:
 		set_sd_overutilized(env->sd);
 	else
 		clear_sd_overutilized(env->sd);
-
 	/*
 	 * If there is a misfit task in one cpu in this sched_domain
 	 * it is likely that the imbalance cannot be sorted out among
@@ -10238,7 +10577,7 @@ static inline void calculate_imbalance(struct lb_env *env, struct sd_lb_stats *s
  *
  * Return:	- The busiest group if imbalance exists.
  */
-static struct sched_group *find_busiest_group(struct lb_env *env)
+static noinline_for_stack struct sched_group *find_busiest_group(struct lb_env *env)
 {
 	struct sg_lb_stats *local, *busiest;
 	struct sd_lb_stats sds;
@@ -10383,7 +10722,7 @@ out_balanced:
 /*
  * find_busiest_queue - find the busiest runqueue among the CPUs in the group.
  */
-static struct rq *find_busiest_queue(struct lb_env *env,
+static noinline_for_stack struct rq *find_busiest_queue(struct lb_env *env,
 				     struct sched_group *group)
 {
 	struct rq *busiest = NULL, *rq;
@@ -10464,7 +10803,6 @@ static struct rq *find_busiest_queue(struct lb_env *env,
 		if (rq->nr_running == 1 && wl > env->imbalance &&
 		    !check_cpu_capacity(rq, env->sd))
 			continue;
-
 		/*
 		 * For the load comparisons with the other CPU's, consider
 		 * the weighted_cpuload() scaled with the CPU capacity, so
@@ -10621,7 +10959,6 @@ static int load_balance(int this_cpu, struct rq *this_rq,
 		.flags		= 0,
 		.loop		= 0,
 	};
-
 	env.prefer_spread = (idle != CPU_NOT_IDLE &&
 				prefer_spread_on_idle(this_cpu) &&
 				!((sd->flags & SD_ASYM_CPUCAPACITY) &&
@@ -12565,16 +12902,30 @@ static void walt_inc_cfs_rq_stats(struct cfs_rq *cfs_rq, struct task_struct *p)
 {
 	inc_nr_big_task(&cfs_rq->walt_stats, p);
 	fixup_cumulative_runnable_avg(&cfs_rq->walt_stats,
-				      p->ravg.demand_scaled,
-				      p->ravg.pred_demand_scaled);
+			p->ravg.demand_scaled,
+			p->ravg.pred_demand_scaled);
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	if (unlikely(p->se.soft_migrate))
+	{
+		fixup_cumulative_runnable_avg_cpusetpromotion(&cfs_rq->walt_stats,
+			p->ravg.demand_scaled);
+	}
+#endif
 }
 
 static void walt_dec_cfs_rq_stats(struct cfs_rq *cfs_rq, struct task_struct *p)
 {
 	dec_nr_big_task(&cfs_rq->walt_stats, p);
 	fixup_cumulative_runnable_avg(&cfs_rq->walt_stats,
-				      -(s64)p->ravg.demand_scaled,
-				      -(s64)p->ravg.pred_demand_scaled);
+			-(s64)p->ravg.demand_scaled,
+			-(s64)p->ravg.pred_demand_scaled);
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	if (unlikely(p->se.soft_migrate))
+	{
+		fixup_cumulative_runnable_avg_cpusetpromotion(&cfs_rq->walt_stats,
+			-(s64)p->ravg.demand_scaled);
+	}
+#endif
 }
 
 static void walt_inc_throttled_cfs_rq_stats(struct walt_sched_stats *stats,
@@ -12587,10 +12938,23 @@ static void walt_inc_throttled_cfs_rq_stats(struct walt_sched_stats *stats,
 			tcfs_rq->walt_stats.cumulative_runnable_avg_scaled,
 			tcfs_rq->walt_stats.pred_demands_sum_scaled);
 
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	fixup_cumulative_runnable_avg_cpusetpromotion(stats,
+			tcfs_rq->walt_stats.cumulative_runnable_avg_scaled_cpusetpromotion);
+#endif
+
 	if (stats == &rq->walt_stats)
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	{
 		walt_fixup_cum_window_demand(rq,
 			tcfs_rq->walt_stats.cumulative_runnable_avg_scaled);
-
+		walt_fixup_cum_window_demand_cpusetpromotion(rq,
+			tcfs_rq->walt_stats.cumulative_runnable_avg_scaled_cpusetpromotion);
+	}
+#else
+		walt_fixup_cum_window_demand(rq,
+			tcfs_rq->walt_stats.cumulative_runnable_avg_scaled);
+#endif
 }
 
 static void walt_dec_throttled_cfs_rq_stats(struct walt_sched_stats *stats,
@@ -12603,14 +12967,28 @@ static void walt_dec_throttled_cfs_rq_stats(struct walt_sched_stats *stats,
 			-tcfs_rq->walt_stats.cumulative_runnable_avg_scaled,
 			-tcfs_rq->walt_stats.pred_demands_sum_scaled);
 
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	fixup_cumulative_runnable_avg_cpusetpromotion(stats,
+			-tcfs_rq->walt_stats.cumulative_runnable_avg_scaled);
+#endif
+
 	/*
 	 * We remove the throttled cfs_rq's tasks's contribution from the
 	 * cumulative window demand so that the same can be added
 	 * unconditionally when the cfs_rq is unthrottled.
 	 */
 	if (stats == &rq->walt_stats)
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+	{
 		walt_fixup_cum_window_demand(rq,
 			-tcfs_rq->walt_stats.cumulative_runnable_avg_scaled);
+		walt_fixup_cum_window_demand_cpusetpromotion(rq,
+			-tcfs_rq->walt_stats.cumulative_runnable_avg_scaled_cpusetpromotion);
+	}
+#else
+		walt_fixup_cum_window_demand(rq,
+			-tcfs_rq->walt_stats.cumulative_runnable_avg_scaled);
+#endif
 }
 
 static void walt_fixup_sched_stats_fair(struct rq *rq, struct task_struct *p,
@@ -12623,13 +13001,19 @@ static void walt_fixup_sched_stats_fair(struct rq *rq, struct task_struct *p,
 					p->ravg.demand_scaled;
 	s64 pred_demand_delta = (s64)updated_pred_demand_scaled -
 					p->ravg.pred_demand_scaled;
-
 	for_each_sched_entity(se) {
 		cfs_rq = cfs_rq_of(se);
 
 		fixup_cumulative_runnable_avg(&cfs_rq->walt_stats,
 						task_load_delta,
 						pred_demand_delta);
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+		if (unlikely(se->soft_migrate))
+		{
+			fixup_cumulative_runnable_avg_cpusetpromotion(&cfs_rq->walt_stats,
+						task_load_delta);
+		}
+#endif
 		if (cfs_rq_throttled(cfs_rq))
 			break;
 	}
@@ -12639,7 +13023,19 @@ static void walt_fixup_sched_stats_fair(struct rq *rq, struct task_struct *p,
 		fixup_cumulative_runnable_avg(&rq->walt_stats,
 						task_load_delta,
 						pred_demand_delta);
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+		if (unlikely(se->soft_migrate))
+		{
+			fixup_cumulative_runnable_avg_cpusetpromotion(&cfs_rq->walt_stats,
+						task_load_delta);
+		}
+#endif
 		walt_fixup_cum_window_demand(rq, task_load_delta);
+#ifdef CONFIG_CPUSET_PROMOTION_LOAD_TRACK
+		if (unlikely(se->soft_migrate)) {
+			walt_fixup_cum_window_demand_cpusetpromotion(rq, task_load_delta);
+		}
+#endif
 	}
 }
 

@@ -10,6 +10,7 @@ msm_kgsl_core-y = \
 	kgsl_pwrctrl.o \
 	kgsl_pwrscale.o \
 	kgsl_mmu.o \
+	kgsl_online_tap.o \
 	kgsl_snapshot.o \
 	kgsl_events.o \
 	kgsl_pool.o \
@@ -17,6 +18,11 @@ msm_kgsl_core-y = \
 	kgsl_gmu.o \
 	kgsl_rgmu.o \
 	kgsl_hfi.o
+
+msm_kgsl_core-$(CONFIG_GRAPHIC_SWAP) += \
+	kgsl_swap.o \
+	kgsl_swap_priv_file.o   \
+	kgsl_swap_shared_file.o
 
 msm_kgsl_core-$(CONFIG_QCOM_KGSL_IOMMU) += kgsl_iommu.o
 msm_kgsl_core-$(CONFIG_DEBUG_FS) += kgsl_debugfs.o
@@ -55,3 +61,4 @@ msm_adreno-objs = $(msm_adreno-y)
 
 obj-$(CONFIG_QCOM_KGSL) += msm_kgsl_core.o
 obj-$(CONFIG_QCOM_KGSL) += msm_adreno.o
+obj-$(CONFIG_QCOM_KGSL) += kgsl_dynamic_prio.o

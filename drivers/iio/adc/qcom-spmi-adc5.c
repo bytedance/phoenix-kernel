@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2012-2019, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/bitops.h>
@@ -921,22 +924,24 @@ static const struct adc_channels adc_chans_pmic5[ADC_MAX_CHANNEL] = {
 					SCALE_HW_CALIB_PM5_SMB_TEMP)
 	//[ADC_GPIO1_PU2]	= ADC_CHAN_TEMP("gpio1_pu2", 1,
 		//			SCALE_HW_CALIB_THERM_100K_PULLUP)
-	[ADC_GPIO2_PU2]	= ADC_CHAN_TEMP("gpio2_pu2", 1,
-					SCALE_HW_CALIB_THERM_100K_PULLUP)
+	//[ADC_GPIO2_PU2]	= ADC_CHAN_TEMP("gpio2_pu2", 1,
+	//				SCALE_HW_CALIB_THERM_100K_PULLUP)
 	[ADC_GPIO3_PU2]	= ADC_CHAN_TEMP("gpio3_pu2", 1,
 					SCALE_HW_CALIB_THERM_100K_PULLUP)
 	[ADC_GPIO4_PU2]	= ADC_CHAN_TEMP("gpio4_pu2", 1,
 					SCALE_HW_CALIB_THERM_100K_PULLUP)
 	/*added by clark.tian for bug 59911 :camera temp report--start*/
-	[ADC_GPIO1_PU2]	= ADC_CHAN_TEMP("gpio5_temp", 1,
+	[ADC_GPIO1_PU2]	= ADC_CHAN_TEMP("gpio5_adc", 1,
+					SCALE_HW_CALIB_THERM_100K_PULLUP)
+	[ADC_GPIO2_PU2]	= ADC_CHAN_TEMP("gpio6_adc", 1,
 					SCALE_HW_CALIB_THERM_100K_PULLUP)
 	/*added by clark.tian for bug 58990 :ipd debug--start*/
 	//GPIO7 IPD
 	//[ADC_GPIO3_PU1] = ADC_CHAN_VOLT("gpio7C_v", 1,
 	//				SCALE_HW_CALIB_DEFAULT)
 	//GPIO7 CAM_TEMP
-	[ADC_GPIO3_PU2] = ADC_CHAN_TEMP("gpio7C_v", 1,
-					SCALE_HW_CALIB_THERM_100K_PULLUP)
+	[ADC_GPIO3_PU2] = ADC_CHAN_TEMP("gpio7_adc", 1,
+				SCALE_HW_CALIB_THERM_100K_PULLUP)
 	/*added by clark.tian for bug 58990 :ipd debug--end*/
 	[ADC_AMUX_THM1_PU2] = ADC_CHAN_TEMP("amux1_temp", 1,
 					SCALE_HW_CALIB_THERM_100K_PULLUP)

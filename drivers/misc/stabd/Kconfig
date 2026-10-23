@@ -1,0 +1,3 @@
+config STABD_DRIVER_ENABLE
+    bool "Support stability monitor service driver"
+    default y

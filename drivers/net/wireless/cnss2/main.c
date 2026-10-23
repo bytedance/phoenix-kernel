@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Copyright (c) 2016-2020, The Linux Foundation. All rights reserved. */
+/* Copyright (c) 2016-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
+ */
+/* Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved. */
 
 #include <linux/delay.h>
 #include <linux/jiffies.h>
@@ -754,7 +759,7 @@ int cnss_idle_shutdown(struct device *dev)
 
 	reinit_completion(&plat_priv->recovery_complete);
 	ret = wait_for_completion_timeout(&plat_priv->recovery_complete,
-					  RECOVERY_TIMEOUT);
+					  msecs_to_jiffies(RECOVERY_TIMEOUT));
 	if (!ret) {
 		cnss_pr_err("Timeout waiting for recovery to complete\n");
 		CNSS_ASSERT(0);
@@ -1064,6 +1069,7 @@ static const char *cnss_recovery_reason_to_str(enum cnss_recovery_reason reason)
 static int cnss_do_recovery(struct cnss_plat_data *plat_priv,
 			    enum cnss_recovery_reason reason)
 {
+	struct wlan_crash_trace crashtrace;
 	plat_priv->recovery_count++;
 
 	if (plat_priv->device_id == QCA6174_DEVICE_ID)
@@ -1074,6 +1080,10 @@ static int cnss_do_recovery(struct cnss_plat_data *plat_priv,
 		return 0;
 	}
 
+	memset(&crashtrace, 0, sizeof(struct wlan_crash_trace));
+	cnss_bus_collect_wlancrash_info(plat_priv, -1, &crashtrace);
+	crashtrace.reason = reason;
+	cnss_pr_dbg("cnss do device recovery, reason=%d\n", reason);
 	switch (reason) {
 	case CNSS_REASON_LINK_DOWN:
 		if (!cnss_bus_check_link_status(plat_priv)) {
@@ -1083,9 +1093,18 @@ static int cnss_do_recovery(struct cnss_plat_data *plat_priv,
 		if (test_bit(LINK_DOWN_SELF_RECOVERY,
 			     &plat_priv->ctrl_params.quirks))
 			goto self_recovery;
+		if (!cnss_bus_recover_link_down(plat_priv)) {
+			/* clear recovery bit here to avoid skipping
+			 * the recovery work for RDDM later
+			 */
+			clear_bit(CNSS_DRIVER_RECOVERY,
+				  &plat_priv->driver_state);
+			return 0;
+		}
 		break;
 	case CNSS_REASON_RDDM:
 		cnss_bus_collect_dump_info(plat_priv, false);
+		cnss_bus_collect_wlancrash_info(plat_priv, CNSS_REASON_RDDM, &crashtrace);
 		break;
 	case CNSS_REASON_DEFAULT:
 	case CNSS_REASON_TIMEOUT:
@@ -1096,11 +1115,16 @@ static int cnss_do_recovery(struct cnss_plat_data *plat_priv,
 		break;
 	}
 
+	cnss_pr_err("reason=%d linkstate=%d sfrinfo=%s\n",
+		crashtrace.reason, crashtrace.pci_link_state,
+		crashtrace.rddm_sfr_info);
+	wifi_trace_point_set(&crashtrace, sizeof(struct wlan_crash_trace), CRASH_INFO);
 	cnss_bus_device_crashed(plat_priv);
 
 	return 0;
 
 self_recovery:
+	wifi_trace_point_set(&crashtrace, sizeof(struct wlan_crash_trace), CRASH_INFO);
 	cnss_bus_dev_shutdown(plat_priv);
 	cnss_bus_dev_powerup(plat_priv);
 

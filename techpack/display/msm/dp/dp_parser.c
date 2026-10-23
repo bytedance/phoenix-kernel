@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2012-2021, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/of_gpio.h>
@@ -9,6 +12,8 @@
 
 #include "dp_parser.h"
 #include "dp_debug.h"
+
+#define DISABLE_MST 0
 
 static void dp_parser_unmap_io_resources(struct dp_parser *parser)
 {
@@ -763,11 +768,10 @@ static int dp_parser_mst(struct dp_parser *parser)
 	struct device *dev = &parser->pdev->dev;
 	int i;
 
-	parser->has_mst = of_property_read_bool(dev->of_node,
-			"qcom,mst-enable");
+	parser->has_mst = DISABLE_MST;
 	parser->has_mst_sideband = parser->has_mst;
 
-	DP_DEBUG("mst parsing successful. mst:%d\n", parser->has_mst);
+	DP_INFO("mst parsing successful. mst:%d\n", parser->has_mst);
 
 	for (i = 0; i < MAX_DP_MST_STREAMS; i++) {
 		of_property_read_u32_index(dev->of_node,

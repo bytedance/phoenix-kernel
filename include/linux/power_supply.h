@@ -8,6 +8,9 @@
  *  Modified: 2004, Oct     Szabolcs Gyurko
  *
  *  You may use this code as per GPL version 2
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef __LINUX_POWER_SUPPLY_H__
@@ -331,6 +334,10 @@ enum power_supply_property {
 	POWER_SUPPLY_PROP_FG_RESET,
 	POWER_SUPPLY_PROP_QC_OPTI_DISABLE,
 	POWER_SUPPLY_PROP_CC_SOC,
+	POWER_SUPPLY_PROP_BATT_SOC,
+	POWER_SUPPLY_PROP_SYSTEM_SOC,
+	POWER_SUPPLY_PROP_CUTOFF_SOC,
+	POWER_SUPPLY_PROP_VOLTAGE_PRED,
 	POWER_SUPPLY_PROP_BATT_AGE_LEVEL,
 	POWER_SUPPLY_PROP_SCALE_MODE_EN,
 	POWER_SUPPLY_PROP_VOLTAGE_VPH,

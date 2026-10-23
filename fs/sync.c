@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
+// This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+// affiliates on 2022/10/15
 /*
  * High-level sync()-related operations
  */
@@ -108,13 +110,19 @@ static void fdatawait_one_bdev(struct block_device *bdev, void *arg)
 void ksys_sync(void)
 {
 	int nowait = 0, wait = 1;
-
+	pr_info("%s entry\n", __func__);
 	wakeup_flusher_threads(WB_REASON_SYNC);
+	pr_info("%s wakeup_flusher_threads done\n", __func__);
 	iterate_supers(sync_inodes_one_sb, NULL);
+	pr_info("%s sync_inodes_one_sb done\n", __func__);
 	iterate_supers(sync_fs_one_sb, &nowait);
+	pr_info("%s sync_fs_one_sb nowait done\n", __func__);
 	iterate_supers(sync_fs_one_sb, &wait);
+	pr_info("%s sync_fs_one_sb wait done\n", __func__);
 	iterate_bdevs(fdatawrite_one_bdev, NULL);
+	pr_info("%s fdatawrite_one_bdev done\n", __func__);
 	iterate_bdevs(fdatawait_one_bdev, NULL);
+	pr_info("%s fdatawait_one_bdev done\n", __func__);
 	if (unlikely(laptop_mode))
 		laptop_sync_completion();
 }

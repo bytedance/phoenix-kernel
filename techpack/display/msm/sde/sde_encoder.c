@@ -14,6 +14,9 @@
  *
  * You should have received a copy of the GNU General Public License along with
  * this program.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #define pr_fmt(fmt)	"[drm:%s:%d] " fmt, __func__, __LINE__
@@ -3691,18 +3694,18 @@ static void _sde_encoder_setscheduler(struct drm_encoder *drm_enc)
 			sde_enc->crtc->index >= ARRAY_SIZE(priv->disp_thread) ||
 			sde_enc->crtc->index >= ARRAY_SIZE(priv->event_thread))
 			return;
-
-        param.sched_priority = 99;
+	//Phoenix uses inline cac, no need to set crtc thread to the highest priority and cpu7
+        param.sched_priority = 61;
 
         for (i = 0; i < priv->num_crtcs; i++) {
 		sched_setscheduler(priv->disp_thread[i].thread,
 			SCHED_FIFO, &param);
-		set_cpus_allowed_ptr(priv->disp_thread[i].thread,
-			get_cpu_mask(7));
+		//set_cpus_allowed_ptr(priv->disp_thread[i].thread,
+			//get_cpu_mask(7));
 		sched_setscheduler(priv->event_thread[i].thread,
 			SCHED_FIFO, &param);
-		set_cpus_allowed_ptr(priv->event_thread[i].thread,
-			get_cpu_mask(7));
+		//set_cpus_allowed_ptr(priv->event_thread[i].thread,
+			//get_cpu_mask(7));
         }
 }
 
@@ -4061,6 +4064,9 @@ static void sde_encoder_vblank_callback(struct drm_encoder *drm_enc,
 		struct sde_encoder_phys *phy_enc)
 {
 	struct sde_encoder_virt *sde_enc = NULL;
+	struct dsi_display *disp;
+	struct drm_crtc *crtc;
+	struct sde_crtc *sde_crtc;
 	unsigned long lock_flags;
 
 	if (!drm_enc || !phy_enc)
@@ -4070,6 +4076,22 @@ static void sde_encoder_vblank_callback(struct drm_encoder *drm_enc,
 	sde_enc = to_sde_encoder_virt(drm_enc);
 
 	spin_lock_irqsave(&sde_enc->enc_spinlock, lock_flags);
+	if (sde_enc->disp_info.intf_type == DRM_MODE_CONNECTOR_DSI &&
+			sde_enc->cur_master && sde_enc->crtc_vblank_cb_data) {
+		disp = sde_connector_get_display(
+			sde_enc->cur_master->connector);
+		crtc = (struct drm_crtc *)sde_enc->crtc_vblank_cb_data;
+		sde_crtc = to_sde_crtc(crtc);
+		if (disp && disp->panel && crtc && sde_crtc) {
+			memcpy(&sde_crtc->vblank_last_cb_bl_config,
+				&disp->panel->bl_config,
+				sizeof(struct dsi_backlight_config));
+			memcpy(&sde_crtc->vblank_last_cb_mode,
+				&sde_enc->cur_master->cached_mode,
+				sizeof(struct drm_display_mode));
+		}
+	}
+
 	if (sde_enc->crtc_vblank_cb)
 		sde_enc->crtc_vblank_cb(sde_enc->crtc_vblank_cb_data);
 	spin_unlock_irqrestore(&sde_enc->enc_spinlock, lock_flags);

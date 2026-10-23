@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 /*
  * Copyright (c) 2018-2019, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef _UAPI_MSM_KGSL_H
@@ -1702,5 +1705,13 @@ struct kgsl_gpu_sparse_command {
 
 #define IOCTL_KGSL_GPU_SPARSE_COMMAND \
 	_IOWR(KGSL_IOC_TYPE, 0x55, struct kgsl_gpu_sparse_command)
+
+struct kgsl_gpu_prio_shift {
+	int pid;
+	int prio;
+};
+
+#define IOCTL_KGSL_GPU_PRIO_SHIFT \
+	_IOWR(KGSL_IOC_TYPE, 0x56, struct kgsl_gpu_prio_shift)
 
 #endif /* _UAPI_MSM_KGSL_H */

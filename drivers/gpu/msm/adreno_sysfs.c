@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2014-2019, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/sysfs.h>
@@ -97,7 +100,7 @@ static int _ft_pagefault_policy_store(struct adreno_device *adreno_dev,
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	int ret = 0;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	val &= KGSL_FT_PAGEFAULT_MASK;
 
 	if (test_bit(ADRENO_DEVICE_STARTED, &adreno_dev->priv))
@@ -107,7 +110,7 @@ static int _ft_pagefault_policy_store(struct adreno_device *adreno_dev,
 	if (ret == 0)
 		adreno_dev->ft_pf_policy = val;
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return 0;
 }
@@ -163,7 +166,7 @@ static int _ft_hang_intr_status_store(struct adreno_device *adreno_dev,
 	if (val == test_bit(ADRENO_DEVICE_HANG_INTR, &adreno_dev->priv))
 		return 0;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	change_bit(ADRENO_DEVICE_HANG_INTR, &adreno_dev->priv);
 
 	if (test_bit(ADRENO_DEVICE_STARTED, &adreno_dev->priv)) {
@@ -173,7 +176,7 @@ static int _ft_hang_intr_status_store(struct adreno_device *adreno_dev,
 		change_bit(ADRENO_DEVICE_HANG_INTR, &adreno_dev->priv);
 	}
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 	return ret;
 }
 
@@ -190,14 +193,14 @@ static int _pwrctrl_store(struct adreno_device *adreno_dev,
 	if (val == test_bit(flag, &adreno_dev->pwrctrl_flag))
 		return 0;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	/* Power down the GPU before changing the state */
 	kgsl_pwrctrl_change_state(device, KGSL_STATE_SUSPEND);
 	change_bit(flag, &adreno_dev->pwrctrl_flag);
 	kgsl_pwrctrl_change_state(device, KGSL_STATE_SLUMBER);
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return 0;
 }
@@ -210,12 +213,12 @@ static int _preemption_store(struct adreno_device *adreno_dev,
 	struct adreno_context *drawctxt;
 	int id;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	if (!(ADRENO_FEATURE(adreno_dev, ADRENO_PREEMPTION)) ||
 		(test_bit(ADRENO_DEVICE_PREEMPTION,
 		&adreno_dev->priv) == val)) {
-		mutex_unlock(&device->mutex);
+		rt_mutex_unlock(&device->lock);
 		return 0;
 	}
 
@@ -233,7 +236,7 @@ static int _preemption_store(struct adreno_device *adreno_dev,
 
 	kgsl_pwrctrl_change_state(device, KGSL_STATE_SLUMBER);
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return 0;
 }

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2019-2021, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include "msm_vidc_debug.h"
@@ -883,8 +886,16 @@ static int msm_vidc_get_extra_output_buff_count(struct msm_vidc_inst *inst)
 
 	if (is_decode_session(inst)) {
 		/* add 4 extra buffers for dcvs */
-		if (core->resources.dcvs)
-			extra_output_count = DCVS_DEC_EXTRA_OUTPUT_BUFFERS;
+		if (core->resources.dcvs) {
+			/* Bytedance :{@ For beyond 4K, we optimize dcvs range, so only
+			 * 2 extra buffers are needed.*/
+			if (res_is_greater_than(f->fmt.pix_mp.width,
+				f->fmt.pix_mp.height, 4096, 2160))
+				extra_output_count = DCVS_DEC_B4K_EXTRA_OUTPUT_BUFFERS;
+			else
+			//@}
+				extra_output_count = DCVS_DEC_EXTRA_OUTPUT_BUFFERS;
+		}
 		/*
 		 * Batch mode and HFR not supported for resolution greater than
 		 * UHD. Hence extra buffers are not required.

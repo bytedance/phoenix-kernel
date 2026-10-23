@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2012-2014, 2017-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/init.h>
@@ -17,6 +20,9 @@
 #include <linux/nvmem-consumer.h>
 #include <linux/slab.h>
 #include <soc/qcom/subsystem_restart.h>
+// Pico-Audio start: AUDIO_F0022: Adding adsp ssr interface
+#include <dsp/adsp-loader.h>
+// Pico-Audio end: AUDIO_F0022
 
 #define Q6_PIL_GET_DELAY_MS 100
 #define BOOT_CMD 1
@@ -225,6 +231,80 @@ static ssize_t adsp_boot_store(struct kobject *kobj,
 	}
 	return count;
 }
+
+// Pico-Audio start: AUDIO_F0022: Adding adsp ssr interface
+// restart_level 0: soc, 1: adsp
+int adsp_subsystem_restart(int restart_level)
+{
+	int legacy_level = 0;
+	struct subsys_device *adsp_dev = NULL;
+	struct platform_device *pdev = adsp_private;
+	struct adsp_loader_private *priv = NULL;
+	int rc;
+
+	dev_dbg(&pdev->dev, "%s: going to call adsp ssr by %s\n ", __func__,
+			restart_level ? "Subsys": "Soc");
+
+	priv = platform_get_drvdata(pdev);
+	if (!priv)
+		return -EINVAL;
+
+	adsp_dev = (struct subsys_device *)priv->pil_h;
+	if (!adsp_dev)
+		return -EINVAL;
+
+	legacy_level = subsys_get_restart_level(adsp_dev);
+
+	if (restart_level != legacy_level) {
+		subsys_set_restart_level(adsp_dev, restart_level);
+		/* subsystem_restart_dev has worker queue to handle */
+		rc = subsystem_restart_dev(adsp_dev);
+		if (rc) {
+			dev_err(&pdev->dev, "subsystem_restart_dev failed\n");
+			return rc;
+		}
+		/*restore the original level*/
+		subsys_set_restart_level (adsp_dev, legacy_level);
+	} else {
+		rc = subsystem_restart_dev(adsp_dev);
+	}
+
+	return rc;
+}
+EXPORT_SYMBOL(adsp_subsystem_restart);
+
+int subsystem_restart_set(struct snd_kcontrol *kcontrol,
+					  struct snd_ctl_elem_value *ucontrol)
+{
+	int level = 0;
+	int rc = 0;
+
+	level = ucontrol->value.integer.value[0];
+
+	rc = adsp_subsystem_restart(level);
+
+	return rc;
+}
+
+static const char * const reset_level_texts[] = {"Soc", "Subsys"};
+
+static const struct soc_enum restart_level_enum[] = {
+	SOC_ENUM_SINGLE_EXT(ARRAY_SIZE(reset_level_texts),
+	reset_level_texts),
+};
+
+static const struct snd_kcontrol_new dsp_ssr_mixer_controls[] = {
+	SOC_ENUM_EXT("SSR RESTART CMD", restart_level_enum[0],
+	NULL, subsystem_restart_set),
+};
+
+void snd_adsp_ssr_add_controls(struct snd_soc_component *component)
+{
+    snd_soc_add_component_controls(component,
+			dsp_ssr_mixer_controls,	ARRAY_SIZE(dsp_ssr_mixer_controls));
+}
+EXPORT_SYMBOL(snd_adsp_ssr_add_controls);
+// Pico-Audio end: AUDIO_F0022
 
 static void adsp_loader_unload(struct platform_device *pdev)
 {

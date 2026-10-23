@@ -11,6 +11,9 @@
  * Based on code from the latency_tracer, that is:
  *  Copyright (C) 2004-2006 Ingo Molnar
  *  Copyright (C) 2004 Nadia Yvette Chambers
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #include <linux/ring_buffer.h>
 #include <generated/utsrelease.h>
@@ -49,6 +52,7 @@
 #include "trace.h"
 #include "trace_output.h"
 
+#define MAX_TRACED_TASKS_NUMBER  (20)
 /*
  * On boot up, the ring buffer is set to the minimum size, so that
  * we do not waste memory on systems that are not using tracing.
@@ -318,7 +322,15 @@ int call_filter_check_discard(struct trace_event_call *call, void *rec,
 
 void trace_free_pid_list(struct trace_pid_list *pid_list)
 {
+	int i = 0;
 	vfree(pid_list->pids);
+	if (pid_list->tasks) {
+		while (pid_list->tasks[i] && i < MAX_TRACED_TASKS_NUMBER) {
+			put_task_struct(pid_list->tasks[i]);
+			i++;
+		}
+		kfree(pid_list->tasks);
+	}
 	kfree(pid_list);
 }
 
@@ -362,6 +374,38 @@ trace_ignore_this_task(struct trace_pid_list *filtered_pids, struct task_struct 
 		return false;
 
 	return !trace_find_filtered_pid(filtered_pids, task->pid);
+}
+
+/**
+ * trace_ignore_via_task_state - should a task be ignored for tracing by checking task state
+ * @filtered_pids: The list of pids to check
+ *
+ * Checks if traced or not from @filtered_pids.
+ * Returns true if should *NOT* trace.
+ * Returns false if should trace.
+ */
+
+bool
+trace_ignore_via_task_state(struct trace_pid_list *filtered_pids)
+{
+	int i = 0;
+	unsigned int cpu;
+	/*
+	 * Return false, because if filtered_pids does not exist,
+	 * all pids are good to trace.
+	 */
+	if (!filtered_pids)
+		return true;
+
+	cpu = smp_processor_id();
+	while (filtered_pids->tasks[i] && i < MAX_TRACED_TASKS_NUMBER) {
+		if (filtered_pids->tasks[i]->state == TASK_RUNNING &&
+			task_cpu(filtered_pids->tasks[i]) == cpu)
+			return false;
+		i++;
+	}
+
+	return true;
 }
 
 /**
@@ -481,11 +525,12 @@ int trace_pid_write(struct trace_pid_list *filtered_pids,
 	struct trace_pid_list *pid_list;
 	struct trace_parser parser;
 	unsigned long val;
-	int nr_pids = 0;
+	int nr_pids = 0, tasks_index = 0;
 	ssize_t read = 0;
 	ssize_t ret = 0;
 	loff_t pos;
 	pid_t pid;
+	struct task_struct *task;
 
 	if (trace_parser_get_init(&parser, PID_BUF_SIZE + 1))
 		return -ENOMEM;
@@ -515,6 +560,14 @@ int trace_pid_write(struct trace_pid_list *filtered_pids,
 		return -ENOMEM;
 	}
 
+	pid_list->tasks = kzalloc(MAX_TRACED_TASKS_NUMBER * sizeof(struct task_strut *), GFP_KERNEL);
+	if (!pid_list->tasks) {
+		vfree(pid_list->pids);
+		trace_parser_put(&parser);
+		kfree(pid_list);
+		return -ENOMEM;
+	}
+
 	if (filtered_pids) {
 		/* copy the current bits to the new max */
 		for_each_set_bit(pid, filtered_pids->pids,
@@ -522,8 +575,13 @@ int trace_pid_write(struct trace_pid_list *filtered_pids,
 			set_bit(pid, pid_list->pids);
 			nr_pids++;
 		}
-	}
 
+		while (filtered_pids->tasks[tasks_index] && tasks_index < MAX_TRACED_TASKS_NUMBER) {
+			get_task_struct(filtered_pids->tasks[tasks_index]);
+			pid_list->tasks[tasks_index] = filtered_pids->tasks[tasks_index];
+			tasks_index++;
+		}
+	}
 	while (cnt > 0) {
 
 		pos = 0;
@@ -545,6 +603,16 @@ int trace_pid_write(struct trace_pid_list *filtered_pids,
 		pid = (pid_t)val;
 
 		set_bit(pid, pid_list->pids);
+
+		if (tasks_index < MAX_TRACED_TASKS_NUMBER) {
+			task = get_pid_task(find_vpid(pid), PIDTYPE_PID);
+			if (task) {
+				pid_list->tasks[tasks_index] = task;
+				tasks_index++;
+			} else {
+				pr_err("get task_struct failed\n");
+			}
+		}
 		nr_pids++;
 
 		trace_parser_clear(&parser);

@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2016-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef _CAM_MEM_MGR_H_
@@ -127,4 +130,12 @@ int cam_mem_mgr_init(void);
  */
 void cam_mem_mgr_deinit(void);
 
+#ifdef __CAMERA_EDITOR__
+/**
+ * @brief: Check mem initialization states
+ *
+ * @return Status of operation.
+ */
+bool cam_mem_state_inited(void);
+#endif
 #endif /* _CAM_MEM_MGR_H_ */

@@ -2,6 +2,9 @@
  *	linux/mm/filemap.c
  *
  * Copyright (C) 1994-1999  Linus Torvalds
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 /*
@@ -49,6 +52,11 @@
 #include <linux/buffer_head.h> /* for try_to_free_buffers */
 
 #include <asm/mman.h>
+
+#ifdef CONFIG_BSP_KMEMIND
+#include <linux/sched/clock.h>
+#include "../drivers/bytedance/kmem_indicators.h"
+#endif
 
 int want_old_faultaround_pte = 1;
 
@@ -1104,12 +1112,19 @@ static inline int wait_on_page_bit_common(wait_queue_head_t *q,
 	bool thrashing = false;
 	unsigned long pflags;
 	int ret = 0;
+#ifdef CONFIG_BSP_KMEMIND
+	u64 t1, t2;
+#endif
 
 	if (bit_nr == PG_locked &&
 	    !PageUptodate(page) && PageWorkingset(page)) {
 		if (!PageSwapBacked(page))
 			delayacct_thrashing_start();
 		psi_memstall_enter(&pflags);
+#ifdef CONFIG_BSP_KMEMIND
+		if (kmemind_on)
+			t1 = sched_clock();
+#endif
 		thrashing = true;
 	}
 
@@ -1154,6 +1169,12 @@ static inline int wait_on_page_bit_common(wait_queue_head_t *q,
 	if (thrashing) {
 		if (!PageSwapBacked(page))
 			delayacct_thrashing_end();
+#ifdef CONFIG_BSP_KMEMIND
+		if (kmemind_on) {
+			t2 = sched_clock();
+			classify_type(KMEMIND_PG_LOCK, t2-t1);
+		}
+#endif
 		psi_memstall_leave(&pflags);
 	}
 

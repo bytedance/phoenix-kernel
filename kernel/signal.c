@@ -8,6 +8,9 @@
  *  2003-06-02  Jim Houston - Concurrent Computer Corp.
  *		Changes to use preallocated sigqueue structures
  *		to allow signals to be sent reliably.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/slab.h>
@@ -1082,6 +1085,7 @@ static int __send_signal(int sig, struct siginfo *info, struct task_struct *t,
 	struct sigqueue *q;
 	int override_rlimit;
 	int ret = 0, result;
+    struct task_struct *tsk;
 
 	assert_spin_locked(&t->sighand->siglock);
 
@@ -1189,8 +1193,23 @@ out_set:
 		}
 	}
 
-	if ((sig == SIGKILL) || (sig == SIGTERM))
-		t->signal->killer_pid = current->pid;
+	if ((sig == SIGKILL) || (sig == SIGTERM)) {
+		t->signal->killer_pid = current->tgid;
+        if (current->pid == current->tgid) {
+            strncpy(t->signal->killer_comm, current->comm, TASK_COMM_LEN);
+        } else {
+            rcu_read_lock();
+            tsk = find_task_by_vpid(current->tgid);
+            if (tsk)
+                get_task_struct(tsk);
+            rcu_read_unlock();
+
+            if (tsk) {
+                strncpy(t->signal->killer_comm, tsk->comm, TASK_COMM_LEN);
+                put_task_struct(tsk);
+            }
+        }
+    }
 
 	complete_signal(sig, t, type);
 ret:

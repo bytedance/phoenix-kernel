@@ -16,6 +16,9 @@
  * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
  * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for
  * more details.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef __LINUX_DMA_FENCE_H
@@ -247,6 +250,7 @@ void dma_fence_init(struct dma_fence *fence, const struct dma_fence_ops *ops,
 		    spinlock_t *lock, u64 context, unsigned seqno);
 
 void dma_fence_release(struct kref *kref);
+void dma_fence_release__D(struct kref *kref);
 void dma_fence_free(struct dma_fence *fence);
 
 /**
@@ -257,6 +261,11 @@ static inline void dma_fence_put(struct dma_fence *fence)
 {
 	if (fence)
 		kref_put(&fence->refcount, dma_fence_release);
+}
+static inline void dma_fence_put__D(struct dma_fence *fence)
+{
+	if (fence)
+		kref_put(&fence->refcount, dma_fence_release__D);
 }
 
 /**
@@ -338,6 +347,7 @@ dma_fence_get_rcu_safe(struct dma_fence __rcu **fencep)
 }
 
 int dma_fence_signal(struct dma_fence *fence);
+int dma_fence_signal__D(struct dma_fence *fence);
 int dma_fence_signal_locked(struct dma_fence *fence);
 signed long dma_fence_default_wait(struct dma_fence *fence,
 				   bool intr, signed long timeout);

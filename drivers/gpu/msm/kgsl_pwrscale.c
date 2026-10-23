@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2010-2019, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/devfreq_cooling.h>
@@ -10,6 +13,9 @@
 #include "kgsl_device.h"
 #include "kgsl_pwrscale.h"
 #include "kgsl_trace.h"
+
+#define KGSL_ONLINE_TAP_ENABLED
+#include "kgsl_online_tap.h"
 
 /*
  * "SLEEP" is generic counting both NAP & SLUMBER
@@ -132,7 +138,7 @@ void kgsl_pwrscale_update_stats(struct kgsl_device *device)
 	struct kgsl_pwrctrl *pwrctrl = &device->pwrctrl;
 	struct kgsl_pwrscale *psc = &device->pwrscale;
 
-	if (WARN_ON(!mutex_is_locked(&device->mutex)))
+	if (WARN_ON(!rt_mutex_is_locked(&device->lock)))
 		return;
 
 	if (!psc->enabled)
@@ -174,7 +180,7 @@ void kgsl_pwrscale_update(struct kgsl_device *device)
 {
 	ktime_t t;
 
-	if (WARN_ON(!mutex_is_locked(&device->mutex)))
+	if (WARN_ON(!rt_mutex_is_locked(&device->lock)))
 		return;
 
 	if (!device->pwrscale.enabled)
@@ -199,7 +205,7 @@ EXPORT_SYMBOL(kgsl_pwrscale_update);
 void kgsl_pwrscale_midframe_timer_restart(struct kgsl_device *device)
 {
 	if (kgsl_midframe) {
-		WARN_ON(!mutex_is_locked(&device->mutex));
+		WARN_ON(!rt_mutex_is_locked(&device->lock));
 
 		/* If the timer is already running, stop it */
 		if (hrtimer_active(&kgsl_midframe->timer))
@@ -216,7 +222,7 @@ EXPORT_SYMBOL(kgsl_pwrscale_midframe_timer_restart);
 void kgsl_pwrscale_midframe_timer_cancel(struct kgsl_device *device)
 {
 	if (kgsl_midframe) {
-		WARN_ON(!mutex_is_locked(&device->mutex));
+		WARN_ON(!rt_mutex_is_locked(&device->lock));
 		hrtimer_cancel(&kgsl_midframe->timer);
 	}
 }
@@ -226,10 +232,10 @@ static void kgsl_pwrscale_midframe_timer_check(struct work_struct *work)
 {
 	struct kgsl_device *device = kgsl_midframe->device;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	if (device->state == KGSL_STATE_ACTIVE)
 		kgsl_pwrscale_update(device);
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 }
 
 static enum hrtimer_restart kgsl_pwrscale_midframe_timer(struct hrtimer *timer)
@@ -253,7 +259,7 @@ static enum hrtimer_restart kgsl_pwrscale_midframe_timer(struct hrtimer *timer)
  */
 void kgsl_pwrscale_disable(struct kgsl_device *device, bool turbo)
 {
-	if (WARN_ON(!mutex_is_locked(&device->mutex)))
+	if (WARN_ON(!rt_mutex_is_locked(&device->lock)))
 		return;
 
 	if (device->pwrscale.devfreqptr)
@@ -274,7 +280,7 @@ EXPORT_SYMBOL(kgsl_pwrscale_disable);
  */
 void kgsl_pwrscale_enable(struct kgsl_device *device)
 {
-	if (WARN_ON(!mutex_is_locked(&device->mutex)))
+	if (WARN_ON(!rt_mutex_is_locked(&device->lock)))
 		return;
 
 	if (device->pwrscale.devfreqptr) {
@@ -544,7 +550,7 @@ int kgsl_devfreq_target(struct device *dev, unsigned long *freq, u32 flags)
 
 	rec_freq = *freq;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	cur_freq = kgsl_pwrctrl_active_freq(pwr);
 	level = pwr->active_pwrlevel;
 	pwr_level = &pwr->pwrlevels[level];
@@ -573,7 +579,7 @@ int kgsl_devfreq_target(struct device *dev, unsigned long *freq, u32 flags)
 
 	*freq = kgsl_pwrctrl_active_freq(pwr);
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 	return 0;
 }
 EXPORT_SYMBOL(kgsl_devfreq_target);
@@ -602,7 +608,7 @@ int kgsl_devfreq_get_dev_status(struct device *dev,
 	pwrscale = &device->pwrscale;
 	pwrctrl = &device->pwrctrl;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	tmp1 = ktime_get();
 	/*
@@ -640,12 +646,18 @@ int kgsl_devfreq_get_dev_status(struct device *dev,
 		last_b->mod = device->pwrctrl.bus_mod;
 	}
 
-	kgsl_pwrctrl_busy_time(device, stat->total_time, stat->busy_time);
+	kgsl_pwrctrl_busy_time(device, stat);
 	trace_kgsl_pwrstats(device, stat->total_time,
 		&pwrscale->accum_stats, device->active_context_count);
+
+	/* Accu tap counter when ddr pressure greater than 90% */
+	if (pwrscale->accum_stats.ram_wait * 100
+		    / pwrscale->accum_stats.ram_time >= 90)
+		kgsl_online_tap_accu(bus.e_ddr_pressure);
+
 	memset(&pwrscale->accum_stats, 0, sizeof(pwrscale->accum_stats));
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return 0;
 }
@@ -668,9 +680,9 @@ int kgsl_devfreq_get_cur_freq(struct device *dev, unsigned long *freq)
 	if (freq == NULL)
 		return -EINVAL;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	*freq = kgsl_pwrctrl_active_freq(&device->pwrctrl);
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return 0;
 }
@@ -801,7 +813,7 @@ int kgsl_busmon_target(struct device *dev, unsigned long *freq, u32 flags)
 	if (!pwr->bus_control)
 		return 0;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	level = pwr->active_pwrlevel;
 	pwr_level = &pwr->pwrlevels[level];
 	bus_flag = device->pwrscale.bus_profile.flag;
@@ -815,7 +827,7 @@ int kgsl_busmon_target(struct device *dev, unsigned long *freq, u32 flags)
 	 * ignore the call
 	 */
 	if (pwr_level->gpu_freq != *freq) {
-		mutex_unlock(&device->mutex);
+		rt_mutex_unlock(&device->lock);
 		return 0;
 	}
 
@@ -838,7 +850,7 @@ int kgsl_busmon_target(struct device *dev, unsigned long *freq, u32 flags)
 		kgsl_pwrctrl_buslevel_update(device, true);
 	}
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 	return 0;
 }
 
@@ -888,7 +900,7 @@ static int opp_notify(struct notifier_block *nb,
 		dev_pm_opp_put(opp);
 
 	trace_kgsl_opp_notify(min_freq, max_freq);
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	max_level = pwr->thermal_pwrlevel;
 	min_level = pwr->thermal_pwrlevel_floor;
@@ -906,7 +918,7 @@ static int opp_notify(struct notifier_block *nb,
 
 	/* Update the current level using the new limit */
 	kgsl_pwrctrl_pwrlevel_change(device, pwr->active_pwrlevel);
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return 0;
 }
@@ -1149,15 +1161,16 @@ static void do_devfreq_resume(struct work_struct *work)
 
 static void do_devfreq_notify(struct work_struct *work)
 {
+	int promoted;
 	struct kgsl_pwrscale *pwrscale = container_of(work,
 			struct kgsl_pwrscale, devfreq_notify_ws);
 	struct devfreq *devfreq = pwrscale->devfreqptr;
 	struct sched_attr sched_attr;
-	memset(&sched_attr, 0, sizeof(struct sched_attr));
 
-	sched_save_priority_and_promote(&sched_attr);
+	promoted = sched_save_priority_and_promote(&sched_attr);
 	srcu_notifier_call_chain(&pwrscale->nh,
 				 ADRENO_DEVFREQ_NOTIFY_RETIRE,
 				 devfreq);
-	sched_restore_priority(&sched_attr);
+	if (promoted == 0)
+		sched_restore_priority(&sched_attr);
 }

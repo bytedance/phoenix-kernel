@@ -8,6 +8,9 @@
  *  Copyright (C) 2006 Silicon Graphics, Inc.,
  *		Christoph Lameter <christoph@lameter.com>
  *  Copyright (C) 2008-2014 Christoph Lameter
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #include <linux/fs.h>
 #include <linux/mm.h>
@@ -1293,7 +1296,12 @@ const char * const vmstat_text[] = {
 	"speculative_pgfault_anon",
 	"speculative_pgfault_file",
 #endif
+#ifdef CONFIG_GRAPHIC_SWAP
+	"storage_swap_out",
+	"graphic_swap_out"
+#else
 	"storage_swap_out"
+#endif
 #endif /* CONFIG_VM_EVENT_COUNTERS */
 };
 #endif /* CONFIG_PROC_FS || CONFIG_SYSFS || CONFIG_NUMA */

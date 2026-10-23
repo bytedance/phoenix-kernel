@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2002,2007-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/slab.h>
@@ -60,7 +63,7 @@ long adreno_ioctl_perfcounter_get(struct kgsl_device_private *dev_priv,
 	struct kgsl_perfcounter_get *get = data;
 	int result;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	/*
 	 * adreno_perfcounter_get() is called by kernel clients
@@ -70,7 +73,7 @@ long adreno_ioctl_perfcounter_get(struct kgsl_device_private *dev_priv,
 
 	result = adreno_perfcntr_active_oob_get(device);
 	if (result) {
-		mutex_unlock(&device->mutex);
+		rt_mutex_unlock(&device->lock);
 		return (long)result;
 	}
 
@@ -89,7 +92,7 @@ long adreno_ioctl_perfcounter_get(struct kgsl_device_private *dev_priv,
 
 	adreno_perfcntr_active_oob_put(device);
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return (long) result;
 }
@@ -102,7 +105,7 @@ long adreno_ioctl_perfcounter_put(struct kgsl_device_private *dev_priv,
 	struct kgsl_perfcounter_put *put = data;
 	int result;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	/* Delete the perfcounter from the process list */
 	result = adreno_process_perfcounter_del(dev_priv, put->groupid,
@@ -112,7 +115,7 @@ long adreno_ioctl_perfcounter_put(struct kgsl_device_private *dev_priv,
 	if (!result)
 		adreno_perfcounter_put(adreno_dev, put->groupid,
 			put->countable, PERFCOUNTER_FLAG_NONE);
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return (long) result;
 }

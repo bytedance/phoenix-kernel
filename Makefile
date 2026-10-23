@@ -455,6 +455,9 @@ export KBUILD_AFLAGS_MODULE KBUILD_CFLAGS_MODULE KBUILD_LDFLAGS_MODULE
 export KBUILD_AFLAGS_KERNEL KBUILD_CFLAGS_KERNEL
 export KBUILD_ARFLAGS
 
+PICOVR_FOUR_6DOF_CAMERAS_SUPPORT ?= 1
+export PICOVR_FOUR_6DOF_CAMERAS_SUPPORT
+
 # When compiling out-of-tree modules, put MODVERDIR in the module
 # tree rather than in the kernel tree. The kernel tree might
 # even be read-only.
@@ -841,6 +844,10 @@ KBUILD_CFLAGS_KERNEL += -ffunction-sections -fdata-sections
 LDFLAGS_vmlinux += --gc-sections
 endif
 
+ifeq ($(PICO_BSP_BUILD_LINE), MOL)
+   KBUILD_CFLAGS_KERNEL += -DBSP_BUILD_MOL_LINE
+endif
+
 ifdef CONFIG_LTO_CLANG
 lto-clang-flags	:= -flto -fvisibility=hidden
 
@@ -1178,7 +1185,7 @@ PHONY += prepare archprepare prepare0 prepare1 prepare2 prepare3
 # prepare3 is used to check if we are building in a separate output directory,
 # and if so do:
 # 1) Check that make has not been executed in the kernel src $(srctree)
-prepare3: include/config/kernel.release
+prepare3: include/config/kernel.release include/config/ProductConfig.h
 ifneq ($(KBUILD_SRC),)
 	@$(kecho) '  Using $(srctree) as source for kernel'
 	$(Q)if [ -f $(srctree)/.config -o -d $(srctree)/include/config ]; then \
@@ -1187,6 +1194,10 @@ ifneq ($(KBUILD_SRC),)
 		/bin/false; \
 	fi;
 endif
+
+include/config/ProductConfig.h: $(srctree)/config/ProductConfig.h
+	$(Q)mkdir -p $(dir $@)
+	$(Q)cp -f $< $@
 
 # prepare2 creates a makefile if using a separate output directory.
 # From this point forward, .config has been reprocessed, so any rules

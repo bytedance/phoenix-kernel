@@ -1,12 +1,16 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2002,2007-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #ifndef __KGSL_DEVICE_H
 #define __KGSL_DEVICE_H
 
 #include <linux/sched/mm.h>
 #include <linux/sched/task.h>
+#include <linux/rtmutex.h>
 
 #include "kgsl.h"
 #include "kgsl_drawobj.h"
@@ -36,6 +40,13 @@
 #define KGSL_STATE_AWARE	0x00000020
 #define KGSL_STATE_SLUMBER	0x00000080
 #define KGSL_STATE_RESET	0x00000100
+
+
+#if FEAT_EGL_STATISTIC
+#define KGSL_FLAG_COMPOSITE	0x00000001
+
+#define KGSL_COMPOSITE_MAX	2
+#endif
 
 /**
  * enum kgsl_event_results - result codes passed to an event callback when the
@@ -270,7 +281,7 @@ struct kgsl_device {
 	spinlock_t submit_lock;
 	bool slumber;
 
-	struct mutex mutex;
+	struct rt_mutex lock;
 	uint32_t state;
 	uint32_t requested_state;
 
@@ -321,6 +332,8 @@ struct kgsl_device {
 	/* store current L3 vote to determine if we should change our vote */
 	unsigned int cur_l3_pwrlevel;
 
+	void *kgsl_tap;
+
 #ifdef CONFIG_GPU_OVERCLOCK
 	/*detect overclock whether or not to be supportted*/
 	bool gpu_overclock_support;
@@ -342,7 +355,7 @@ struct kgsl_device {
 	.context_idr = IDR_INIT((_dev).context_idr),\
 	.wait_queue = __WAIT_QUEUE_HEAD_INITIALIZER((_dev).wait_queue),\
 	.active_cnt_wq = __WAIT_QUEUE_HEAD_INITIALIZER((_dev).active_cnt_wq),\
-	.mutex = __MUTEX_INITIALIZER((_dev).mutex),\
+	.lock = __RT_MUTEX_INITIALIZER((_dev).lock),\
 	.state = KGSL_STATE_NONE
 
 
@@ -469,6 +482,23 @@ struct kgsl_process_private {
 	int fd_count;
 	atomic_t ctxt_count;
 	spinlock_t ctxt_count_lock;
+
+	rwlock_t ctxt_lock;
+	struct list_head ctxt_list;
+	struct proc_dir_entry *proc_dir;
+	uint64_t ticks_on_gpu;
+#if FEAT_EGL_STATISTIC
+	uint64_t flag;
+#endif
+#ifdef CONFIG_GRAPHIC_SWAP
+    struct kgsl_process_swap *swap;
+#endif
+    /* For locking the dynamic_prio */
+    struct mutex dprio_lock;
+    int dynamic_prio;
+
+    /* For destroying process async */
+    struct work_struct work;
 };
 
 /**
@@ -694,7 +724,7 @@ bool kgsl_event_pending(struct kgsl_device *device,
 		struct kgsl_event_group *group, unsigned int timestamp,
 		kgsl_event_func func, void *priv);
 int kgsl_add_event(struct kgsl_device *device, struct kgsl_event_group *group,
-		unsigned int timestamp, kgsl_event_func func, void *priv);
+		unsigned int timestamp, kgsl_event_func func, void *priv, bool sync);
 void kgsl_process_event_group(struct kgsl_device *device,
 	struct kgsl_event_group *group);
 void kgsl_flush_event_group(struct kgsl_device *device,

@@ -4,6 +4,9 @@
  *
  * Copyright (c) 2012 Samsung Electronics Co., Ltd.
  *             http://www.samsung.com/
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #include <linux/fs.h>
 #include <linux/f2fs_fs.h>
@@ -262,10 +265,53 @@ int f2fs_update_extension_list(struct f2fs_sb_info *sbi, const char *name,
 	return 0;
 }
 
+#ifdef CONFIG_F2FS_RESERVE_CORE_FILES
+extern bool is_core_file_name(char *buf, size_t len);
+#undef STABD_FILE_NAME_MAX_LEN
+#undef STABD_CORE_FILE_SUFFIX
+#define STABD_FILE_NAME_MAX_LEN 60
+#define STABD_CORE_FILE_SUFFIX 3
+static bool is_core_file_dentry(struct dentry *dent) {
+    unsigned char * name;
+    unsigned char * pbuf;
+    bool ret = false;
+    size_t count;
+
+    if (dent == NULL)
+        return false;
+
+    name = (unsigned char*)(dent->d_name.name);
+    if (!name) {
+        return false;
+    }
+
+    count = strlen(name);
+    if (count >= STABD_FILE_NAME_MAX_LEN) {
+        return false;
+    }
+
+    if (count > STABD_CORE_FILE_SUFFIX) {
+        pbuf = name + count - STABD_CORE_FILE_SUFFIX;
+        if (0 == strcmp(pbuf, ".db") || 0 == strcmp(pbuf, "xml")
+            || 0 == strcmp(pbuf, "txt") || 0 == strcmp(pbuf, "bak")
+            || 0 == strcmp(pbuf, "shm") || 0 == strcmp(pbuf, "wal")) {
+            ret = is_core_file_name(name, count);
+            //printk("is_core_file_dentry:is_core_file_name:name=%s, ret=%d\n", name, ret);
+        }
+    }
+    return ret;
+}
+#undef STABD_FILE_NAME_MAX_LEN
+#undef STABD_CORE_FILE_SUFFIX
+#endif
 static int f2fs_create(struct inode *dir, struct dentry *dentry, umode_t mode,
 						bool excl)
 {
 	struct f2fs_sb_info *sbi = F2FS_I_SB(dir);
+#ifdef CONFIG_F2FS_RESERVE_CORE_FILES
+    block_t valid_block_count;
+    block_t user_block_count;
+#endif
 	struct inode *inode;
 	nid_t ino = 0;
 	int err;
@@ -291,7 +337,26 @@ static int f2fs_create(struct inode *dir, struct dentry *dentry, umode_t mode,
 	inode->i_fop = &f2fs_file_operations;
 	inode->i_mapping->a_ops = &f2fs_dblock_aops;
 	ino = inode->i_ino;
+#ifdef CONFIG_F2FS_RESERVE_CORE_FILES
+    spin_lock(&sbi->stat_lock);
+    valid_block_count = sbi->total_valid_block_count + 1 + sbi->current_reserved_blocks + sbi->core_files_reserved_blocks;
 
+    if (!__allow_reserved_blocks(sbi, inode, false))
+        valid_block_count += F2FS_OPTION(sbi).root_reserved_blocks;
+
+    if (unlikely(is_sbi_flag_set(sbi, SBI_CP_DISABLED)))
+        valid_block_count += sbi->unusable_block_count;
+
+    user_block_count = sbi->user_block_count;
+    spin_unlock(&sbi->stat_lock);
+    if (unlikely(valid_block_count >= user_block_count)) {
+        if (is_core_file_dentry(dentry)) {
+            spin_lock(&inode->i_lock);
+            inode->i_opflags |= IOP_CORE_FILE;
+            spin_unlock(&inode->i_lock);
+        }
+    }
+#endif
 	f2fs_lock_op(sbi);
 	err = f2fs_add_link(dentry, inode);
 	if (err)

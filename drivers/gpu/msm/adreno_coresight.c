@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2013-2019, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/coresight.h>
@@ -44,7 +47,7 @@ ssize_t adreno_coresight_show_register(struct device *dev,
 	 * otherwise report 0
 	 */
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	if ((is_cx && test_bit(ADRENO_DEVICE_CORESIGHT_CX, &adreno_dev->priv))
 		|| (!is_cx && test_bit(ADRENO_DEVICE_CORESIGHT,
 			&adreno_dev->priv))) {
@@ -69,7 +72,7 @@ ssize_t adreno_coresight_show_register(struct device *dev,
 
 		val = cattr->reg->value;
 	}
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return scnprintf(buf, PAGE_SIZE, "0x%X\n", val);
 }
@@ -97,7 +100,7 @@ ssize_t adreno_coresight_store_register(struct device *dev,
 	if (ret)
 		return ret;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	/* Ignore writes while coresight is off */
 	if (!((is_cx && test_bit(ADRENO_DEVICE_CORESIGHT_CX, &adreno_dev->priv))
@@ -124,7 +127,7 @@ ssize_t adreno_coresight_store_register(struct device *dev,
 	}
 
 out:
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 	return size;
 }
 
@@ -166,7 +169,7 @@ static void adreno_coresight_disable(struct coresight_device *csdev,
 	if (coresight == NULL)
 		return;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	if (!kgsl_active_count_get(device)) {
 		if (cs_id == GPU_CORESIGHT_GX)
@@ -186,7 +189,7 @@ static void adreno_coresight_disable(struct coresight_device *csdev,
 	else if (cs_id == GPU_CORESIGHT_CX)
 		clear_bit(ADRENO_DEVICE_CORESIGHT_CX, &adreno_dev->priv);
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 }
 
 /**
@@ -296,7 +299,7 @@ static int adreno_coresight_enable(struct coresight_device *csdev,
 	else
 		return -ENODEV;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	if (!test_and_set_bit(adreno_dev_flag, &adreno_dev->priv)) {
 		int i;
 
@@ -315,7 +318,7 @@ static int adreno_coresight_enable(struct coresight_device *csdev,
 		}
 	}
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return ret;
 }

@@ -1,0 +1,12 @@
+#
+# vxr7200
+#
+
+config DISPLAY_VXR7200_I2C
+	tristate "vxr7200 (I2C)"
+	depends on I2C 
+	default y
+	help
+	  This driver provides support for the vxr7200 connected
+	  via I2C. 
+

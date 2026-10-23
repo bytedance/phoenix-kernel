@@ -1,12 +1,20 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2019-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef __H_MSM_VIDC_BUFFER_MEM_DEFS_H__
 #define __H_MSM_VIDC_BUFFER_MEM_DEFS_H__
 
 /* extra o/p buffers in case of dcvs */
+// Bytedance :{@
+#define DCVS_DEC_MIN_THRESHOLD        5
+#define DCVS_DEC_MAX_THRESHOLD        9
+#define DCVS_DEC_B4K_EXTRA_OUTPUT_BUFFERS 2
+//@}
 #define DCVS_DEC_EXTRA_OUTPUT_BUFFERS 4
 #define DCVS_ENC_EXTRA_INPUT_BUFFERS DCVS_DEC_EXTRA_OUTPUT_BUFFERS
 

@@ -9,6 +9,9 @@
  * under  the terms of  the GNU General  Public License as published by the
  * Free Software Foundation;  either version 2 of the  License, or (at your
  * option) any later version.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/module.h>
@@ -391,22 +394,55 @@ void aw210xx_chipen_set(struct aw210xx *aw210xx, bool flag)
 				AW210XX_BIT_CHIPEN_DISENA);
 	}
 }
+static int aw210xx_power_up(struct aw210xx *aw210xx)
+{
+	int ret;
+	AW_LOG("enter\n");
+  //request gpio55
+  if (gpio_is_valid(aw210xx->enable_gpio)) {
+	  gpio_free(aw210xx->enable_gpio);
+	  ret = devm_gpio_request_one(&aw210xx->i2c->dev, aw210xx->enable_gpio,
+			  GPIOF_OUT_INIT_LOW, "aw210xx_en");
+	  if (ret) {
+		AW_ERR("enable gpio55 request failed\n");
+		return ret;
+	  }
+  }
+  //request gpio58
+  if (gpio_is_valid(aw210xx->enable_gpio_1V8)) {
+	  gpio_free(aw210xx->enable_gpio_1V8);
+	  ret = devm_gpio_request_one(&aw210xx->i2c->dev, aw210xx->enable_gpio_1V8,
+			  GPIOF_OUT_INIT_LOW, "aw210xx_I2C_1V8");
+	  if (ret) {
+		AW_ERR("enable gpio58 request failed\n");
+		return ret;
+	  }
+  }
+  //set gpio
+  gpio_set_value_cansleep(aw210xx->enable_gpio, 1);
+  gpio_set_value_cansleep(aw210xx->enable_gpio_1V8, 1);
+  msleep(1);
 
-static int aw210xx_hw_enable(struct aw210xx *aw210xx, bool flag)
+  return ret;
+}
+static int aw210xx_power_down_2step_1(struct aw210xx *aw210xx)
 {
 	AW_LOG("enter\n");
 
-	if (aw210xx && gpio_is_valid(aw210xx->enable_gpio)) {
-		if (flag) {
-			gpio_set_value_cansleep(aw210xx->enable_gpio, 1);
-			usleep_range(2000, 2500);
-		} else {
-			gpio_set_value_cansleep(aw210xx->enable_gpio, 0);
-		}
-	} else {
-		AW_ERR("failed\n");
+	if (gpio_is_valid(aw210xx->enable_gpio_1V8)) {
+		gpio_set_value_cansleep(aw210xx->enable_gpio_1V8, 0);
+		gpio_free(aw210xx->enable_gpio_1V8);
 	}
+	return 0;
+}
+static int aw210xx_power_down_2step_2(struct aw210xx *aw210xx)
+{
+	AW_LOG("enter\n");
 
+	if (gpio_is_valid(aw210xx->enable_gpio)) {
+		gpio_set_value_cansleep(aw210xx->enable_gpio, 0);
+	    gpio_free(aw210xx->enable_gpio);
+	}
 	return 0;
 }
 #if 0
@@ -679,17 +715,23 @@ static ssize_t aw210xx_hwen_store(struct device *dev,
 {
 	struct led_classdev *led_cdev = dev_get_drvdata(dev);
 	struct aw210xx *aw210xx = container_of(led_cdev, struct aw210xx, cdev);
-	int rc;
-	unsigned int val = 0;
+	int val = 0;
 
-	rc = kstrtouint(buf, 0, &val);
-	if (rc < 0)
-		return rc;
-
-	if (val > 0)
-		aw210xx_hw_enable(aw210xx, true);
-	else
-		aw210xx_hw_enable(aw210xx, false);
+	if(sscanf(buf, "%x", &val) != 1) {
+		return -1;
+	}
+	if(val == 1)
+	{
+		aw210xx_power_up(aw210xx);
+	}
+	else if(val == 2)
+	{
+		aw210xx_power_down_2step_1(aw210xx);
+	}
+	else if(val == 3)
+	{
+		aw210xx_power_down_2step_2(aw210xx);
+	}
 
 	return len;
 }
@@ -701,8 +743,9 @@ static ssize_t aw210xx_hwen_show(struct device *dev,
 	struct aw210xx *aw210xx = container_of(led_cdev, struct aw210xx, cdev);
 	ssize_t len = 0;
 
-	len += snprintf(buf + len, PAGE_SIZE - len, "hwen=%d\n",
-			gpio_get_value(aw210xx->enable_gpio));
+	len += snprintf(buf + len, PAGE_SIZE - len, "gpio55=%d,gpio58=%d\n",
+			gpio_get_value(aw210xx->enable_gpio),gpio_get_value(aw210xx->enable_gpio_1V8));
+
 	return len;
 }
 
@@ -1072,22 +1115,10 @@ static int aw210xx_i2c_probe(struct i2c_client *i2c,
 			goto err_parse_dt;
 		}
 	}
-	if (gpio_is_valid(aw210xx->enable_gpio_1V8)) {
-            gpio_request(aw210xx->enable_gpio_1V8, "aw210xx_I2C_1V8");
-            gpio_direction_output(aw210xx->enable_gpio_1V8, 1);
-            gpio_set_value(aw210xx->enable_gpio_1V8, 1);
-	}
-	if (gpio_is_valid(aw210xx->enable_gpio)) {
-		ret = devm_gpio_request_one(&i2c->dev, aw210xx->enable_gpio,
-				GPIOF_OUT_INIT_LOW, "aw210xx_en");
-		if (ret) {
-			AW_ERR("enable gpio request failed\n");
-			goto err_gpio_request;
-		}
-	}
 
-	/* hardware enable */
-	aw210xx_hw_enable(aw210xx, true);
+
+	/* hardware powerup */
+	aw210xx_power_up(aw210xx);
 
 	/* aw210xx identify */
 #if 0
@@ -1103,27 +1134,11 @@ static int aw210xx_i2c_probe(struct i2c_client *i2c,
 		AW_ERR("error creating led class dev\n");
 		//goto err_sysfs;
 	}
-	if (gpio_is_valid(aw210xx->enable_gpio_1V8)) {
-            gpio_set_value(aw210xx->enable_gpio_1V8, 0);
-            gpio_free(aw210xx->enable_gpio_1V8);
-	}
-	if (gpio_is_valid(aw210xx->enable_gpio)) {
-            gpio_set_value(aw210xx->enable_gpio, 0);
-            gpio_free(aw210xx->enable_gpio);
-	}
+	aw210xx_power_down_2step_1(aw210xx);
+	aw210xx_power_down_2step_2(aw210xx);
 	AW_LOG("probe completed!\n");
 
 	return 0;
-#if 0
-err_sysfs:
-err_id:
-	devm_gpio_free(&i2c->dev, aw210xx->enable_gpio);
-	if (gpio_is_valid(aw210xx->enable_gpio_1V8)) {
-            gpio_set_value(aw210xx->enable_gpio_1V8, 0);
-            gpio_free(aw210xx->enable_gpio_1V8);
-    }
-#endif
-err_gpio_request:
 err_parse_dt:
 	devm_kfree(&i2c->dev, aw210xx);
 	aw210xx = NULL;

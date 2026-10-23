@@ -4,6 +4,9 @@
  *
  * Copyright (c) 2012 Samsung Electronics Co., Ltd.
  *             http://www.samsung.com/
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #ifndef _LINUX_F2FS_H
 #define _LINUX_F2FS_H
@@ -23,7 +26,9 @@
 #include <linux/blkdev.h>
 #include <linux/quotaops.h>
 #include <crypto/hash.h>
-
+#ifdef CONFIG_F2FS_RESERVE_CORE_FILES
+#include <linux/list.h>
+#endif
 #include <linux/fscrypt.h>
 
 #ifdef CONFIG_F2FS_CHECK_FS
@@ -99,7 +104,6 @@ extern const char *f2fs_fault_name[FAULT_MAX];
 #define F2FS_MOUNT_INLINE_XATTR_SIZE	0x00800000
 #define F2FS_MOUNT_RESERVE_ROOT		0x01000000
 #define F2FS_MOUNT_DISABLE_CHECKPOINT	0x02000000
-
 #define F2FS_OPTION(sbi)	((sbi)->mount_opt)
 #define clear_opt(sbi, option)	(F2FS_OPTION(sbi).opt &= ~F2FS_MOUNT_##option)
 #define set_opt(sbi, option)	(F2FS_OPTION(sbi).opt |= F2FS_MOUNT_##option)
@@ -1243,6 +1247,9 @@ struct f2fs_sb_info {
 	block_t reserved_blocks;		/* configurable reserved blocks */
 	block_t current_reserved_blocks;	/* current reserved blocks */
 
+#ifdef CONFIG_F2FS_RESERVE_CORE_FILES
+	block_t core_files_reserved_blocks; /* for core files reserved blocks */
+#endif
 	/* Additional tracking for no checkpoint mode */
 	block_t unusable_block_count;		/* # of blocks saved by last cp */
 
@@ -1717,6 +1724,103 @@ static inline bool f2fs_has_xattr_block(unsigned int ofs)
 	return ofs == XATTR_NODE_OFFSET;
 }
 
+#ifdef CONFIG_F2FS_RESERVE_CORE_FILES
+extern bool is_core_file_name(char *buf, size_t len);
+#undef STABD_FILE_NAME_MAX_LEN
+#undef STABD_CORE_FILE_SUFFIX
+#define STABD_FILE_NAME_MAX_LEN 60
+#define STABD_CORE_FILE_SUFFIX 3
+
+static bool get_inode_file_name(struct inode *inod, unsigned char* buffer, int len)
+{
+    struct dentry* tmp = NULL;
+    struct dentry* dent = NULL;
+    unsigned char* name = NULL;
+    struct inode* pinode = inod;
+    size_t count = 0;
+    unsigned char *pbuf = NULL;
+    bool ret = false;
+
+    if (pinode == NULL)
+        return false;
+
+    //if not a file, skip it
+    if (!(S_ISREG(pinode->i_mode))) {
+        return false;
+    }
+
+    if (hlist_empty(&pinode->i_dentry)) {
+        return false;
+    }
+
+    //only get last dentry name for file,enhance speed.
+    spin_lock(&pinode->i_lock);
+    hlist_for_each_entry(tmp, &(pinode->i_dentry), d_u.d_alias) {
+        if (tmp && tmp->d_inode == pinode) {
+            dent = tmp;
+            break;
+        }
+    }
+    spin_unlock(&pinode->i_lock);
+
+    if (dent == NULL) {
+        return false;
+    }
+
+    name = (unsigned char*)(dent->d_name.name);
+    if (!name) {
+        goto out;
+    }
+
+    count = strlen(name);
+    if (count >= len) {
+        //pr_info("stabd:get_inode_file_name:name len exceed max,count=%zu, len=%d\n", count, len);
+        goto out;
+    }
+
+    if (count > STABD_CORE_FILE_SUFFIX) {
+        pbuf = name + count - STABD_CORE_FILE_SUFFIX;
+        if (0 == strcmp(pbuf, ".db") || 0 == strcmp(pbuf, "xml")
+            || 0 == strcmp(pbuf, "txt") || 0 == strcmp(pbuf, "bak")
+            || 0 == strcmp(pbuf, "shm") || 0 == strcmp(pbuf, "wal")) {
+            strcpy(buffer, name);
+            ret = true;
+        }
+    }
+out:
+    return ret;
+}
+extern bool is_core_file_name(char *buf, size_t len);
+
+static bool allow_use_core_files_blocks(struct inode *inode)
+{
+    bool ret = false;
+    unsigned char buff[STABD_FILE_NAME_MAX_LEN] = {0};
+    bool ret2;
+ 
+    if (inode->i_opflags & IOP_CORE_FILE) {
+        return true;
+    }
+
+    if (inode && inode->i_uid.val != 1000 && inode->i_uid.val != 0) {
+        return false;
+    }
+
+    ret2 = get_inode_file_name(inode, buff, STABD_FILE_NAME_MAX_LEN);
+
+    if (ret2 && is_core_file_name(buff, STABD_FILE_NAME_MAX_LEN)) {
+        ret = true;
+        spin_lock(&inode->i_lock);
+        inode->i_opflags |= IOP_CORE_FILE;
+        spin_unlock(&inode->i_lock);
+    }
+
+    return ret;
+}
+#undef STABD_FILE_NAME_MAX_LEN
+#undef STABD_CORE_FILE_SUFFIX
+#endif
+
 static inline bool __allow_reserved_blocks(struct f2fs_sb_info *sbi,
 					struct inode *inode, bool cap)
 {
@@ -1765,10 +1869,23 @@ static inline int inc_valid_block_count(struct f2fs_sb_info *sbi,
 	avail_user_block_count = sbi->user_block_count -
 					sbi->current_reserved_blocks;
 
+#ifdef CONFIG_F2FS_RESERVE_CORE_FILES
+    avail_user_block_count -= sbi->core_files_reserved_blocks;
+#endif
+
 	if (!__allow_reserved_blocks(sbi, inode, true))
 		avail_user_block_count -= F2FS_OPTION(sbi).root_reserved_blocks;
 	if (unlikely(is_sbi_flag_set(sbi, SBI_CP_DISABLED)))
 		avail_user_block_count -= sbi->unusable_block_count;
+
+#ifdef CONFIG_F2FS_RESERVE_CORE_FILES
+    if (unlikely(sbi->total_valid_block_count > avail_user_block_count)) {
+        if (sbi->core_files_reserved_blocks > 0 && allow_use_core_files_blocks(inode)) {
+            avail_user_block_count += sbi->core_files_reserved_blocks;
+        }
+    }
+#endif
+
 	if (unlikely(sbi->total_valid_block_count > avail_user_block_count)) {
 		diff = sbi->total_valid_block_count - avail_user_block_count;
 		if (diff > *count)
@@ -1992,11 +2109,22 @@ static inline int inc_valid_node_count(struct f2fs_sb_info *sbi,
 
 	valid_block_count = sbi->total_valid_block_count +
 					sbi->current_reserved_blocks + 1;
+#ifdef CONFIG_F2FS_RESERVE_CORE_FILES
+    valid_block_count += sbi->core_files_reserved_blocks;
+#endif
 
 	if (!__allow_reserved_blocks(sbi, inode, false))
 		valid_block_count += F2FS_OPTION(sbi).root_reserved_blocks;
 	if (unlikely(is_sbi_flag_set(sbi, SBI_CP_DISABLED)))
 		valid_block_count += sbi->unusable_block_count;
+
+#ifdef CONFIG_F2FS_RESERVE_CORE_FILES
+    if (unlikely(valid_block_count > sbi->user_block_count)) {
+        if (sbi->core_files_reserved_blocks > 0 && allow_use_core_files_blocks(inode)) {
+            valid_block_count -= sbi->core_files_reserved_blocks;
+        }
+    }
+#endif
 
 	if (unlikely(valid_block_count > sbi->user_block_count)) {
 		spin_unlock(&sbi->stat_lock);

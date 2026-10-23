@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2018-2019, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/firmware.h>
@@ -206,14 +209,14 @@ static int a6xx_rgmu_ifpc_store(struct kgsl_device *device,
 	if (requested_idle_level == rgmu->idle_level)
 		return 0;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	/* Power down the GPU before changing the idle level */
 	kgsl_pwrctrl_change_state(device, KGSL_STATE_SUSPEND);
 	rgmu->idle_level = requested_idle_level;
 	kgsl_pwrctrl_change_state(device, KGSL_STATE_SLUMBER);
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return 0;
 }

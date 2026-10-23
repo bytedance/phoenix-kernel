@@ -2,6 +2,9 @@
  *  linux/mm/memory.c
  *
  *  Copyright (C) 1991, 1992, 1993, 1994  Linus Torvalds
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 /*
@@ -2983,12 +2986,19 @@ static vm_fault_t do_wp_page(struct vm_fault *vmf)
 	return wp_page_copy(vmf);
 }
 
+#ifdef CONFIG_GRAPHIC_SWAP
+void unmap_mapping_range_vma(struct vm_area_struct *vma,
+#else
 static void unmap_mapping_range_vma(struct vm_area_struct *vma,
+#endif
 		unsigned long start_addr, unsigned long end_addr,
 		struct zap_details *details)
 {
 	zap_page_range_single(vma, start_addr, end_addr - start_addr, details);
 }
+#ifdef CONFIG_GRAPHIC_SWAP
+EXPORT_SYMBOL(unmap_mapping_range_vma);
+#endif
 
 static inline void unmap_mapping_range_tree(struct rb_root_cached *root,
 					    struct zap_details *details)

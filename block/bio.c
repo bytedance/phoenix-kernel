@@ -14,6 +14,9 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-
  *
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #include <linux/mm.h>
 #include <linux/swap.h>
@@ -33,6 +36,10 @@
 #include <trace/events/block.h>
 #include "blk.h"
 #include "blk-rq-qos.h"
+
+#ifdef CONFIG_BSP_KIOIND
+#include "../drivers/bytedance/kio_indicators.h"
+#endif
 
 /*
  * Test patch to inline a certain number of bi_io_vec's inside the bio
@@ -1764,8 +1771,27 @@ again:
 	if (!bio_integrity_endio(bio))
 		return;
 
-	if (bio->bi_disk)
+	if (bio->bi_disk) {
+#ifdef CONFIG_BSP_KIOIND
+		if (kioind_on && bio->bi_Q) {
+			u64 bi_C, q2c;
+			dev_t devt = part_devt(&bio->bi_disk->part0);
+			enum kioind_dev_part part;
+			int rwd; //0:READ; 1:WRITE; 2:DISCARD;
+
+			if (KIOIND_DEV_N == (part = bio_time_part(devt)))
+				goto skip;
+
+			bi_C = ktime_get_ns();
+			q2c = bi_C - bio->bi_Q;
+			rwd = op_stat_group(bio_op(bio));
+
+			classify_part(part, rwd, q2c);
+		}
+skip:
+#endif
 		rq_qos_done_bio(bio->bi_disk->queue, bio);
+	}
 
 	/*
 	 * Need to have a real endio function for chained bios, otherwise

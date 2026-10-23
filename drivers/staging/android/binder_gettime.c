@@ -38,7 +38,7 @@ static int remap_sys_time_mmap(struct file *file, struct vm_area_struct *vma)
 		return -EINVAL;
 	}
 
-	if (size > PAGE_SIZE) {
+	if (size > PAGE_SIZE || vma->vm_pgoff > (BUF_SIZE/PAGE_SIZE -1)) {
 		printk("vm request size too larger;\n");
 		return -EINVAL;
 	}

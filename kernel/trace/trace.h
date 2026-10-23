@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
+// This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+// affiliates on 2022/10/15
 
 #ifndef _LINUX_KERNEL_TRACE_H
 #define _LINUX_KERNEL_TRACE_H
@@ -192,6 +194,7 @@ struct trace_options {
 struct trace_pid_list {
 	int				pid_max;
 	unsigned long			*pids;
+	struct task_struct 		**tasks;
 };
 
 /*
@@ -707,6 +710,8 @@ bool trace_find_filtered_pid(struct trace_pid_list *filtered_pids,
 			     pid_t search_pid);
 bool trace_ignore_this_task(struct trace_pid_list *filtered_pids,
 			    struct task_struct *task);
+
+bool trace_ignore_via_task_state(struct trace_pid_list *filtered_pids);
 void trace_filter_add_remove_task(struct trace_pid_list *pid_list,
 				  struct task_struct *self,
 				  struct task_struct *task);

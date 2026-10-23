@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+// This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+// affiliates on 2022/10/15
 #ifndef _LINUX_IRQ_H
 #define _LINUX_IRQ_H
 
@@ -577,7 +579,11 @@ static inline int irq_set_parent(int irq, int parent_irq)
 	return 0;
 }
 #endif
-
+#define IRQ_ENTER_MAGIC        (0xaaaa)
+#define IRQ_EXIT_MAGIC         (0xbbbb)
+typedef void (*irq_hook)(unsigned int, unsigned int);
+void irq_register_notifier(irq_hook func);
+void irq_unregister_notifier(void);
 /*
  * Built-in IRQ handlers for various IRQ types,
  * callable via desc->handle_irq()

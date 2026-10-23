@@ -25,6 +25,9 @@
  * The swap slots cache is protected by a mutex instead of
  * a spin lock as when we search for slots with scan_swap_map,
  * we can possibly sleep.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/swap_slots.h>

@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Copyright (c) 2016-2020, The Linux Foundation. All rights reserved. */
+/* Copyright (c) 2016-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
+ */
 
 #include <linux/clk.h>
 #include <linux/delay.h>
@@ -12,6 +16,8 @@
 #include "main.h"
 #include "debug.h"
 #include "bus.h"
+#include <soc/qcom/boot_stats.h>
+
 /*Modify by PICO_Driver clark.tian for bug62692: Auto set vdd-wlan-dig --start--*/
 #include <linux/hardware_version.h>
 
@@ -65,7 +71,8 @@ static struct cnss_clk_cfg cnss_clk_list[] = {
 #define BOOTSTRAP_GPIO			"qcom,enable-bootstrap-gpio"
 #define BOOTSTRAP_ACTIVE		"bootstrap_active"
 #define WLAN_EN_GPIO			"wlan-en-gpio"
-#define WLAN_RFFEMID_GPIO		"wlan-rffemid-gpio"
+#define WLAN_NORDIC_RFFEMID_GPIO		"wlan-nordic-rffemid-gpio"
+#define WLAN_INPLAY_RFFEMID_GPIO		"wlan-inplay-rffemid-gpio"
 #define BT_EN_GPIO			"qcom,bt-en-gpio"
 #define WLAN_EN_ACTIVE			"wlan_en_active"
 #define WLAN_EN_SLEEP			"wlan_en_sleep"
@@ -714,6 +721,13 @@ int cnss_get_pinctrl(struct cnss_plat_data *plat_priv)
 	int ret = 0;
 	struct device *dev;
 	struct cnss_pinctrl_info *pinctrl_info;
+	uint32_t hw_version = 0;
+	hw_version = get_hw_version();
+	if( hw_version > 31 || hw_version < 0 )
+	{
+		cnss_pr_err("Error hw_version=%d \n", hw_version);
+		hw_version = 0;
+	}
 
 	dev = &plat_priv->plat_dev->dev;
 	pinctrl_info = &plat_priv->pinctrl_info;
@@ -769,9 +783,9 @@ int cnss_get_pinctrl(struct cnss_plat_data *plat_priv)
 	}
 
 	/*get wlan fem_id information */
-	if (of_find_property(dev->of_node, WLAN_RFFEMID_GPIO, NULL)) {
+	if (of_find_property(dev->of_node, (hw_version < 16) ? WLAN_NORDIC_RFFEMID_GPIO : WLAN_INPLAY_RFFEMID_GPIO, NULL)) {
 		pinctrl_info->wlan_rffemid_gpio = of_get_named_gpio(dev->of_node,
-							    WLAN_RFFEMID_GPIO, 0);
+							    (hw_version < 16) ? WLAN_NORDIC_RFFEMID_GPIO : WLAN_INPLAY_RFFEMID_GPIO, 0);
 		cnss_pr_dbg("WLAN RF FEMID GPIO: %d\n", pinctrl_info->wlan_rffemid_gpio);
 	} else {
 		pinctrl_info->wlan_rffemid_gpio = -EINVAL;

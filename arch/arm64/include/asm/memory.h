@@ -17,6 +17,9 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  *
  * Note: this file should not be included by non-asm/.h files
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #ifndef __ASM_MEMORY_H
 #define __ASM_MEMORY_H
@@ -109,17 +112,23 @@
 #define THREAD_SIZE		(UL(1) << THREAD_SHIFT)
 
 /*
- * By aligning VMAP'd stacks to 2 * THREAD_SIZE, we can detect overflow by
- * checking sp & (1 << THREAD_SHIFT), which we can do cheaply in the entry
- * assembly.
+ * By aligning VMAP'd stacks to 2 * max(THREAD_SIZE, IRQ_STACK_SIZE), we can
+ * detect overflow of both task and irq stack(that could have differenct size)
+ * by checking sp & (1 << (alignment - 1)), which we can do cheaply in the
+ * entry assembly.
  */
 #ifdef CONFIG_VMAP_STACK
-#define THREAD_ALIGN		(2 * THREAD_SIZE)
+#define IRQ_STACK_SIZE		(UL(1) << (CONFIG_ARM64_KERNEL_VMAP_IRQ_STACK_ORDER + PAGE_SHIFT + KASAN_THREAD_SHIFT))
+#if IRQ_STACK_SIZE > THREAD_SIZE
+#define THREAD_ALIGN_SHIFT	(CONFIG_ARM64_KERNEL_VMAP_IRQ_STACK_ORDER + PAGE_SHIFT + KASAN_THREAD_SHIFT + 1)
 #else
-#define THREAD_ALIGN		THREAD_SIZE
-#endif
-
+#define THREAD_ALIGN_SHIFT	(THREAD_SHIFT + 1)
+#endif /* IRQ_STACK_SIZE > THREAD_SIZE */
+#define THREAD_ALIGN		(UL(1) << THREAD_ALIGN_SHIFT)
+#else
 #define IRQ_STACK_SIZE		THREAD_SIZE
+#define THREAD_ALIGN		THREAD_SIZE
+#endif /* CONFIG_VMAP_STACK */
 
 #define OVERFLOW_STACK_SIZE	SZ_4K
 

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include "cam_req_mgr_workq.h"
@@ -262,7 +265,7 @@ int cam_req_mgr_workq_create_usingkthread(char *name, int32_t num_tasks,
 		if (crm_workq->is_using_kthread) {
 			/*liubo.leoliu@pico camera, 20220726 modified for set sched params*/
 			crm_workq->job_using_kthread = kthread_create_worker(0, buf);
-			if (!crm_workq->job_using_kthread) {
+			if (IS_ERR(crm_workq->job_using_kthread)) {
 				kfree(crm_workq);
 				return -ENOMEM;
 			}

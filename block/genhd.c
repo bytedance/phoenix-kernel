@@ -1,5 +1,8 @@
 /*
  *  gendisk handling
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/module.h>
@@ -23,6 +26,10 @@
 #include <linux/badblocks.h>
 
 #include "blk.h"
+
+#ifdef CONFIG_BSP_KIOIND
+#include "../drivers/bytedance/kio_indicators.h"
+#endif
 
 static DEFINE_MUTEX(block_class_lock);
 struct kobject *block_depr;
@@ -579,6 +586,22 @@ static int exact_lock(dev_t devt, void *data)
 	return 0;
 }
 
+#ifdef CONFIG_BSP_KIOIND
+static inline void kioind_save_dev(char *devname, int major, int minor, dev_t devt, struct hd_struct *part)
+{
+	int i;
+
+	for (i=0; i<KIOIND_DEV_N; i++) {
+		if (!strcmp(devname, kioind_dev[i].devname)) {
+			kioind_dev[i].major = major;
+			kioind_dev[i].minor = minor;
+			kioind_dev[i].devt = devt;
+			kioind_dev[i].part = part;
+		}
+	}
+}
+#endif
+
 static void register_disk(struct device *parent, struct gendisk *disk)
 {
 	struct device *ddev = disk_to_dev(disk);
@@ -643,10 +666,20 @@ exit:
 	dev_set_uevent_suppress(ddev, 0);
 	kobject_uevent(&ddev->kobj, KOBJ_ADD);
 
+#ifdef CONFIG_BSP_KIOIND
+	kioind_save_dev(disk->disk_name, MAJOR(part_devt(&disk->part0)), MINOR(part_devt(&disk->part0)), part_devt(&disk->part0), &disk->part0);
+#endif
+
 	/* announce possible partitions */
 	disk_part_iter_init(&piter, disk, 0);
-	while ((part = disk_part_iter_next(&piter)))
+	while ((part = disk_part_iter_next(&piter))) {
+#ifdef CONFIG_BSP_KIOIND
+		char buf[BDEVNAME_SIZE];
+		disk_name(disk, part->partno, buf);
+		kioind_save_dev(buf, MAJOR(part_devt(part)), MINOR(part_devt(part)), part_devt(part), part);
+#endif
 		kobject_uevent(&part_to_dev(part)->kobj, KOBJ_ADD);
+	}
 	disk_part_iter_exit(&piter);
 
 	err = sysfs_create_link(&ddev->kobj,
@@ -1320,6 +1353,40 @@ static const struct device_type disk_type = {
 	.release	= disk_release,
 	.devnode	= block_devnode,
 };
+
+#ifdef CONFIG_BSP_KIOIND
+#include "../drivers/bytedance/kio_indicators.h"
+int kio_diskstats(void)
+{
+	enum kioind_dev_part i;
+	struct diskstats *p;
+	struct hd_struct *hd;
+
+	if (!kioind_on)
+		return 0;
+
+	for (i=KIOIND_SDA; i<KIOIND_DEV_N; i++) {
+		p = &kioind.disk[i];
+		hd = kioind_dev[i].part;
+		if (!hd)
+			continue;
+
+		p->rd_ios = part_stat_read(hd, ios[STAT_READ]);
+		p->rd_merges = part_stat_read(hd, merges[STAT_READ]);
+		p->rd_sectors = part_stat_read(hd, sectors[STAT_READ]);
+		p->rd_ticks = (unsigned int)part_stat_read_msecs(hd, STAT_READ);
+		p->wr_ios = part_stat_read(hd, ios[STAT_WRITE]);
+		p->wr_merges = part_stat_read(hd, merges[STAT_WRITE]);
+		p->wr_sectors = part_stat_read(hd, sectors[STAT_WRITE]);
+		p->wr_ticks = (unsigned int)part_stat_read_msecs(hd, STAT_WRITE);
+		p->in_flight = 0;
+		p->io_ticks = jiffies_to_msecs(part_stat_read(hd, io_ticks));
+		p->time_in_queue = jiffies_to_msecs(part_stat_read(hd, time_in_queue));
+	}
+
+	return 0;
+}
+#endif
 
 #ifdef CONFIG_PROC_FS
 /*

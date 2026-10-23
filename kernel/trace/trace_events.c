@@ -7,6 +7,9 @@
  *  - Added format output of fields of the trace point.
  *    This was based off of work by Tom Zanussi <tzanussi@gmail.com>.
  *
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #define pr_fmt(fmt) fmt
@@ -555,7 +558,8 @@ event_filter_pid_sched_switch_probe_pre(void *data, bool preempt,
 
 	this_cpu_write(tr->trace_buffer.data->ignore_pid,
 		       trace_ignore_this_task(pid_list, prev) &&
-		       trace_ignore_this_task(pid_list, next));
+		       trace_ignore_this_task(pid_list, next) &&
+		       trace_ignore_via_task_state(pid_list));
 }
 
 static void
@@ -568,7 +572,8 @@ event_filter_pid_sched_switch_probe_post(void *data, bool preempt,
 	pid_list = rcu_dereference_sched(tr->filtered_pids);
 
 	this_cpu_write(tr->trace_buffer.data->ignore_pid,
-		       trace_ignore_this_task(pid_list, next));
+		       trace_ignore_this_task(pid_list, next) &&
+		       trace_ignore_via_task_state(pid_list));
 }
 
 static void
@@ -626,6 +631,9 @@ static void __ftrace_clear_event_pids(struct trace_array *tr)
 
 	unregister_trace_sched_waking(event_filter_pid_sched_wakeup_probe_pre, tr);
 	unregister_trace_sched_waking(event_filter_pid_sched_wakeup_probe_post, tr);
+
+	unregister_trace_sched_blocked_reason(event_filter_pid_sched_wakeup_probe_pre, tr);
+	unregister_trace_sched_blocked_reason(event_filter_pid_sched_wakeup_probe_post, tr);
 
 	list_for_each_entry(file, &tr->events, list) {
 		clear_bit(EVENT_FILE_FL_PID_FILTER_BIT, &file->flags);
@@ -1648,6 +1656,10 @@ ftrace_event_pid_write(struct file *filp, const char __user *ubuf,
 						 tr, INT_MAX);
 		register_trace_prio_sched_waking(event_filter_pid_sched_wakeup_probe_post,
 						 tr, 0);
+		register_trace_prio_sched_blocked_reason(event_filter_pid_sched_wakeup_probe_pre,
+							tr, INT_MAX);
+		register_trace_prio_sched_blocked_reason(event_filter_pid_sched_wakeup_probe_post,
+							tr, 0);
 	}
 
 	/*
@@ -1832,8 +1844,27 @@ ftrace_event_set_pid_open(struct inode *inode, struct file *file)
 	struct trace_array *tr = inode->i_private;
 	int ret;
 
+#ifdef DEBUG_SCHED_PID_PREEMPT_TRACE
+	pid_t pid;
+	int i = 0;
+#endif
 	if (trace_array_get(tr) < 0)
 		return -ENODEV;
+
+#ifdef DEBUG_SCHED_PID_PREEMPT_TRACE
+	if (tr->filtered_pids && tr->filtered_pids->pids) {
+		for_each_set_bit(pid, tr->filtered_pids->pids,
+				tr->filtered_pids->pid_max) {
+			pr_info("pid= %d\n", pid);
+		}
+	}
+	if (tr->filtered_pids && tr->filtered_pids->tasks) {
+		while (tr->filtered_pids->tasks[i] && i < 20) {
+			pr_info("task_pid = %d %d\n", get_task_pid(tr->filtered_pids->tasks[i], PIDTYPE_PID), task_pid_nr(tr->filtered_pids->tasks[i]));
+			i++;
+		}
+	}
+#endif
 
 	if ((file->f_mode & FMODE_WRITE) &&
 	    (file->f_flags & O_TRUNC))

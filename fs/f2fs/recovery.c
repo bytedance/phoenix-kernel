@@ -4,12 +4,18 @@
  *
  * Copyright (c) 2012 Samsung Electronics Co., Ltd.
  *             http://www.samsung.com/
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 #include <linux/fs.h>
 #include <linux/f2fs_fs.h>
 #include "f2fs.h"
 #include "node.h"
 #include "segment.h"
+#ifdef CONFIG_BSP_TRACE
+#include <linux/fs_trace_info.h>
+#endif
 
 /*
  * Roll forward recovery scenarios.
@@ -732,6 +738,15 @@ int f2fs_recover_fsync_data(struct f2fs_sb_info *sbi, bool check_only)
 #ifdef CONFIG_QUOTA
 	int quota_enabled;
 #endif
+#ifdef CONFIG_BSP_TRACE
+	struct fsync_inode_entry *entry;
+	struct fs_trace_info *f2fs_trace_info;
+	f2fs_trace_info = kzalloc(sizeof(struct fs_trace_info), GFP_KERNEL);
+	sprintf(f2fs_trace_info->partition, "%s%d", sbi->sb->s_bdev->bd_disk->disk_name, sbi->sb->s_bdev->bd_partno);
+	f2fs_trace_info->fs_type = FS_F2FS;
+	f2fs_trace_info->e_type = E_RECOVER_DATA;
+	f2fs_trace_info->state = (unsigned int)sbi->ckpt->ckpt_flags;
+#endif
 
 	if (s_flags & SB_RDONLY) {
 		f2fs_msg(sbi->sb, KERN_INFO,
@@ -762,8 +777,15 @@ int f2fs_recover_fsync_data(struct f2fs_sb_info *sbi, bool check_only)
 
 	/* step #1: find fsynced inode numbers */
 	err = find_fsync_dnodes(sbi, &inode_list, check_only);
-	if (err || list_empty(&inode_list))
+	if (err || list_empty(&inode_list)) {
+#ifdef CONFIG_BSP_TRACE
+		f2fs_trace_info->e_cnt = 0;
+		/* skip dm and loop devices */
+		if (!strncmp("sd", f2fs_trace_info->partition, 2))
+			fs_trace_point_set((void*)(f2fs_trace_info), sizeof(struct fs_trace_info), 0);
+#endif
 		goto skip;
+	}
 
 	if (check_only) {
 		ret = 1;
@@ -772,6 +794,11 @@ int f2fs_recover_fsync_data(struct f2fs_sb_info *sbi, bool check_only)
 
 	need_writecp = true;
 
+#ifdef CONFIG_BSP_TRACE
+	list_for_each_entry(entry, &inode_list, list)
+		f2fs_trace_info->e_cnt ++;
+	fs_trace_point_set((void*)(f2fs_trace_info), sizeof(struct fs_trace_info), 0);
+#endif
 	/* step #2: recover data */
 	err = recover_data(sbi, &inode_list, &tmp_inode_list, &dir_list);
 	if (!err)

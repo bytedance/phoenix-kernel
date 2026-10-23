@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include "adreno.h"
 #include "adreno_a6xx.h"
 #include "adreno_pm4types.h"
 #include "adreno_trace.h"
+
+#define KGSL_ONLINE_TAP_ENABLED
+#include "kgsl_online_tap.h"
 
 #define PREEMPT_RECORD(_field) \
 		offsetof(struct a6xx_cp_preemption_record, _field)
@@ -76,6 +82,100 @@ static inline bool adreno_move_preempt_state(struct adreno_device *adreno_dev,
 	return (atomic_cmpxchg(&adreno_dev->preempt.state, old, new) == old);
 }
 
+static void audit_preemption_ticks(struct adreno_device *adreno_dev,
+				   struct adreno_ringbuffer *rb)
+{
+	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
+	struct adreno_dispatcher_drawqueue *dispatch_q;
+	struct kgsl_context *context;
+	struct kgsl_drawobj_cmd *cmdobj;
+	unsigned long flags;
+	unsigned int soptimestamp, eoptimestamp;
+	unsigned int ctx_id, cmdobj_flags;
+	unsigned int ptr = ADRENO_DISPATCH_DRAWQUEUE_SIZE;
+	enum {CMDOBJ_EXIST = 1, CMDOBJ_SCHEDING = 2};
+
+	/* Figure out the context being sched */
+	kgsl_sharedmem_readl(&device->memstore, &ctx_id,
+			     MEMSTORE_RB_OFFSET(rb, current_context));
+	context = idr_find(&device->context_idr, ctx_id);
+	if (unlikely(!context))
+		return;
+
+	/* Get start of timestamp and end of timestamp from context memstore */
+	kgsl_sharedmem_readl(&device->memstore, &soptimestamp,
+			     KGSL_MEMSTORE_OFFSET(ctx_id, soptimestamp));
+	kgsl_sharedmem_readl(&device->memstore, &eoptimestamp,
+			     KGSL_MEMSTORE_OFFSET(ctx_id, eoptimestamp));
+
+	dispatch_q = &rb->dispatch_q;
+	for (;;) {
+		cmdobj_flags = 0;
+
+		spin_lock_irqsave(&dispatch_q->drawq_lock, flags);
+		ptr = (ptr != ADRENO_DISPATCH_DRAWQUEUE_SIZE ?
+			       ptr : dispatch_q->head);
+		/* Is there still cmdobj in dispatch_q */
+		if (dispatch_q->head == dispatch_q->tail ||
+		    ptr == dispatch_q->tail) {
+			spin_unlock_irqrestore(&dispatch_q->drawq_lock, flags);
+			return;
+		}
+		/* Get cmdobj && inc ref */
+		cmdobj = dispatch_q->cmd_q[ptr];
+		if (cmdobj &&
+		    kref_get_unless_zero(&cmdobj->base.refcount))
+			cmdobj_flags |= CMDOBJ_EXIST;
+		spin_unlock_irqrestore(&dispatch_q->drawq_lock, flags);
+
+		/* Cur cmdobj is being used */
+		if (cmdobj_flags & CMDOBJ_EXIST) {
+
+			/* Is current cmdobj being sched ? */
+			if (cmdobj->base.context == context &&
+			    cmdobj->base.timestamp == soptimestamp) {
+
+				/* Current cmdobj is being sched in */
+				if (rb == adreno_dev->cur_rb &&
+				    cmdobj->offgpu) {
+					uint64_t ticks_tmp;
+
+					adreno_readreg64(adreno_dev,
+						ADRENO_REG_RBBM_ALWAYSON_COUNTER_LO,
+						ADRENO_REG_RBBM_ALWAYSON_COUNTER_HI,
+						&ticks_tmp);
+
+					cmdobj->offgpu_total +=
+						ticks_tmp - cmdobj->offgpu_start;
+					cmdobj->offgpu = false;
+
+				/*
+				 * Current cmdobj is being sched out,
+				 * and prev cmdobj is not completed
+				 */
+				} else if (rb == adreno_dev->prev_rb &&
+					   soptimestamp != eoptimestamp) {
+					adreno_readreg64(adreno_dev,
+						ADRENO_REG_RBBM_ALWAYSON_COUNTER_LO,
+						ADRENO_REG_RBBM_ALWAYSON_COUNTER_HI,
+						&cmdobj->offgpu_start);
+
+					cmdobj->offgpu = true;
+				}
+				cmdobj_flags |= CMDOBJ_SCHEDING;
+			}
+			/* Dec the ref, destroy cmdobj when ref is 0 */
+			kref_put(&cmdobj->base.refcount,
+				 kgsl_drawobj_destroy_object_defer);
+			/* Timestamp is successfully recorded, return now */
+			if (cmdobj_flags & CMDOBJ_SCHEDING)
+				return;
+		}
+		/* Next cmdobj index */
+		ptr = DRAWQUEUE_NEXT(ptr, ADRENO_DISPATCH_DRAWQUEUE_SIZE);
+	};
+}
+
 static void _a6xx_preemption_done(struct adreno_device *adreno_dev)
 {
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
@@ -121,6 +221,10 @@ static void _a6xx_preemption_done(struct adreno_device *adreno_dev)
 	adreno_dev->prev_rb = adreno_dev->cur_rb;
 	adreno_dev->cur_rb = adreno_dev->next_rb;
 	adreno_dev->next_rb = NULL;
+
+	/* Record cmdobj ticks being preempted */
+	audit_preemption_ticks(adreno_dev, adreno_dev->cur_rb);
+	audit_preemption_ticks(adreno_dev, adreno_dev->prev_rb);
 
 	/* Update the wptr for the new command queue */
 	_update_wptr(adreno_dev, true);
@@ -176,12 +280,14 @@ static void _a6xx_preemption_worker(struct work_struct *work)
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 
 	/* Need to take the mutex to make sure that the power stays on */
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	if (adreno_in_preempt_state(adreno_dev, ADRENO_PREEMPT_FAULTED))
 		_a6xx_preemption_fault(adreno_dev);
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
+
+	kgsl_online_tap_accu(sched.e_preempt_timeout);
 }
 
 static void _a6xx_preemption_timer(struct timer_list *t)
@@ -450,6 +556,10 @@ void a6xx_preemption_callback(struct adreno_device *adreno_dev, int bit)
 	adreno_dev->cur_rb = adreno_dev->next_rb;
 	adreno_dev->next_rb = NULL;
 
+	/* Record cmdobj ticks being preempted */
+	audit_preemption_ticks(adreno_dev, adreno_dev->cur_rb);
+	audit_preemption_ticks(adreno_dev, adreno_dev->prev_rb);
+
 	/* Update the wptr if it changed while preemption was ongoing */
 	_update_wptr(adreno_dev, true);
 
@@ -469,14 +579,14 @@ void a6xx_preemption_schedule(struct adreno_device *adreno_dev)
 	if (!adreno_is_preemption_enabled(adreno_dev))
 		return;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	if (adreno_in_preempt_state(adreno_dev, ADRENO_PREEMPT_COMPLETE))
 		_a6xx_preemption_done(adreno_dev);
 
 	a6xx_preemption_trigger(adreno_dev);
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 }
 
 unsigned int a6xx_preemption_pre_ibsubmit(

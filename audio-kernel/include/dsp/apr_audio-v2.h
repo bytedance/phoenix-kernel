@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2012-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 
@@ -5383,6 +5386,9 @@ struct afe_param_id_lpass_core_shared_clk_cfg {
 /* Pico-Audio Start: bug5062080 change sample rate for FLUENCE_BS module */
 #define VPM_TX_DM_FLUENCE_BS_COPP_TOPOLOGY		0x10000007
 /* Pico-Audio End: bug5062080 */
+/* Pico-Audio Start: AUDIO_F0018: change sample rate for AILAB_ECNS module */
+#define VPM_TX_DM_AILAB_ECNS_COPP_TOPOLOGY		0x11111500
+/* Pico-Audio End: AUDIO_F0018 */
 
 /* Memory map regions command payload used by the
  * #ASM_CMD_SHARED_MEM_MAP_REGIONS ,#ADM_CMD_SHARED_MEM_MAP_REGIONS

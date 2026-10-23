@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/module.h>
@@ -21,6 +24,9 @@ static struct cam_req_mgr_core_link g_links[MAXIMUM_LINKS_PER_SESSION];
 
 void cam_req_mgr_core_link_reset(struct cam_req_mgr_core_link *link)
 {
+#ifdef __CAMERA_EDITOR__
+	int i = 0;
+#endif
 	link->link_hdl = 0;
 	link->num_devs = 0;
 	link->max_delay = CAM_PIPELINE_DELAY_0;
@@ -35,7 +41,15 @@ void cam_req_mgr_core_link_reset(struct cam_req_mgr_core_link *link)
 	link->parent = NULL;
 	link->subscribe_event = 0;
 	link->trigger_mask = 0;
+#ifdef __CAMERA_EDITOR__
+	link->num_sync_links = 0;
+	for (i = 0; i < MAXIMUM_LINKS_PER_SESSION - 1; i++)
+	{
+		link->sync_link[i] = NULL;
+	}
+#else
 	link->sync_link = 0;
+#endif
 	link->sync_link_sof_skip = false;
 	link->open_req_cnt = 0;
 	link->last_flush_id = 0;
@@ -921,8 +935,22 @@ static int32_t __cam_req_mgr_find_slot_for_req(
  */
 static int __cam_req_mgr_check_sync_for_mslave(
 	struct cam_req_mgr_core_link *link,
+#ifdef __CAMERA_EDITOR__
+	struct cam_req_mgr_core_link *sync_link,
+#endif
 	struct cam_req_mgr_slot *slot)
 {
+#ifdef __CAMERA_EDITOR__
+	struct cam_req_mgr_slot      *sync_slot = NULL;
+	int sync_slot_idx = 0, prev_idx, next_idx, rd_idx, sync_rd_idx, rc = 0;
+	int64_t req_id = 0, sync_req_id = 0;
+	int32_t sync_num_slots = 0;
+
+	if (!sync_link) {
+		CAM_ERR(CAM_CRM, "Sync link null");
+		return -EINVAL;
+	}
+#else
 	struct cam_req_mgr_core_link *sync_link = NULL;
 	struct cam_req_mgr_slot      *sync_slot = NULL;
 	int sync_slot_idx = 0, prev_idx, next_idx, rd_idx, sync_rd_idx, rc = 0;
@@ -935,6 +963,7 @@ static int __cam_req_mgr_check_sync_for_mslave(
 	}
 
 	sync_link = link->sync_link;
+#endif
 	req_id = slot->req_id;
 	sync_num_slots = sync_link->req.in_q->num_slots;
 	sync_rd_idx = sync_link->req.in_q->rd_idx;
@@ -1134,8 +1163,27 @@ static int __cam_req_mgr_check_sync_for_mslave(
  */
 static int __cam_req_mgr_check_sync_req_is_ready(
 	struct cam_req_mgr_core_link *link,
+#ifdef __CAMERA_EDITOR__
+	struct cam_req_mgr_core_link *sync_link,
+#endif
 	struct cam_req_mgr_slot *slot)
 {
+#ifdef __CAMERA_EDITOR__
+	struct cam_req_mgr_slot *sync_rd_slot = NULL;
+	int64_t req_id = 0, sync_req_id = 0;
+	int sync_slot_idx = 0, sync_rd_idx = 0, rc = 0;
+	int32_t sync_num_slots = 0;
+	int32_t max_idx_diff;
+	uint64_t sync_frame_duration = 0;
+	uint64_t sof_timestamp_delta = 0;
+	uint64_t master_slave_diff = 0;
+	bool ready = true, sync_ready = true;
+
+	if (!sync_link || !link) {
+		CAM_ERR(CAM_CRM, "Sync link null");
+		return -EINVAL;
+	}
+#else
 	struct cam_req_mgr_core_link *sync_link = NULL;
 	struct cam_req_mgr_slot *sync_rd_slot = NULL;
 	int64_t req_id = 0, sync_req_id = 0;
@@ -1153,6 +1201,7 @@ static int __cam_req_mgr_check_sync_req_is_ready(
 	}
 
 	sync_link = link->sync_link;
+#endif
 	req_id = slot->req_id;
 	sync_num_slots = sync_link->req.in_q->num_slots;
 	sync_rd_idx = sync_link->req.in_q->rd_idx;
@@ -1375,7 +1424,11 @@ static int __cam_req_mgr_check_sync_req_is_ready(
 static int __cam_req_mgr_process_req(struct cam_req_mgr_core_link *link,
 	struct cam_req_mgr_trigger_notify *trigger_data)
 {
+#ifdef __CAMERA_EDITOR__
+	int                                  rc = 0, idx, i;
+#else
 	int                                  rc = 0, idx;
+#endif
 	int                                  reset_step = 0;
 	bool                                 check_retry_cnt = false;
 	uint32_t                             trigger = trigger_data->trigger;
@@ -1434,6 +1487,73 @@ static int __cam_req_mgr_process_req(struct cam_req_mgr_core_link *link,
 			goto error;
 		}
 
+#ifdef __CAMERA_EDITOR__
+		if (slot->sync_mode == CAM_REQ_MGR_SYNC_MODE_SYNC) {
+			for (i = 0; i < link->num_sync_links; i++) {
+				if (link->sync_link[i]) {
+					if (link->max_delay == link->sync_link[i]->max_delay) {
+						rc = __cam_req_mgr_check_sync_req_is_ready(
+								link, link->sync_link[i],
+								slot);
+						if (rc < 0) {
+							CAM_ERR(CAM_CRM, "link %x not ready",
+								link->link_hdl);
+							break;
+						}
+					} else if (link->max_delay >
+							link->sync_link[i]->max_delay) {
+						if (!link->in_msync_mode) {
+							CAM_DBG(CAM_CRM,
+								"Settings master-slave sync mode for link 0x%x",
+								link->link_hdl);
+							link->in_msync_mode = true;
+						}
+						link->is_master = true;
+						link->sync_link[i]->is_master = false;
+						rc = __cam_req_mgr_check_sync_for_mslave(
+							link, link->sync_link[i], slot);
+						if (rc < 0) {
+							CAM_ERR(CAM_CRM, "link%x not ready",
+								link->link_hdl);
+							break;
+						}
+					} else {
+						if (!link->in_msync_mode) {
+							CAM_DBG(CAM_CRM,
+								"Settings master-slave sync mode for link 0x%x",
+								link->link_hdl);
+							link->in_msync_mode = true;
+						}
+						link->is_master = false;
+						link->sync_link[i]->is_master = true;
+						rc = __cam_req_mgr_check_sync_for_mslave(
+								link, link->sync_link[i], slot);
+						if (rc < 0) {
+							CAM_ERR(CAM_CRM, "link %x not ready",
+								link->link_hdl);
+							break;
+						}
+					}
+				} else {
+					CAM_ERR(CAM_REQ, "Sync link is null");
+					rc = -EINVAL;
+				}
+			}
+		} else {
+			if (link->in_msync_mode) {
+				CAM_DBG(CAM_CRM,
+					"Settings master-slave non sync mode for link 0x%x",
+					link->link_hdl);
+				link->in_msync_mode = false;
+				link->initial_sync_req = -1;
+				for (i = 0; i < link->num_sync_links; i++) {
+					if (link->sync_link[i]) {
+						link->sync_link[i]->initial_sync_req = -1;
+						link->sync_link[i]->in_msync_mode = false;
+				    }
+				}
+			}
+#else
 		if ((slot->sync_mode == CAM_REQ_MGR_SYNC_MODE_SYNC) &&
 			(link->sync_link)) {
 			if (link->is_master || link->sync_link->is_master) {
@@ -1462,6 +1582,7 @@ static int __cam_req_mgr_process_req(struct cam_req_mgr_core_link *link,
 					link->sync_link->in_msync_mode = false;
 				}
 			}
+#endif
 
 			rc = __cam_req_mgr_inject_delay(link->req.l_tbl,
 				slot->idx);
@@ -1553,12 +1674,24 @@ static int __cam_req_mgr_process_req(struct cam_req_mgr_core_link *link,
 				link->link_hdl);
 			idx = in_q->rd_idx;
 			reset_step = link->max_delay;
+#ifdef __CAMERA_EDITOR__
+			for (i = 0; i < link->num_sync_links; i++) {
+				if (link->sync_link[i]) {
+					if ((link->in_msync_mode) &&
+						(link->sync_link[i]->max_delay >
+							reset_step))
+						reset_step =
+						link->sync_link[i]->max_delay;
+				}
+			}
+#else
 			if (link->sync_link) {
 				if ((link->in_msync_mode) &&
 					(link->sync_link->is_master))
 					reset_step =
 						link->sync_link->max_delay;
 			}
+#endif
 
 			if (slot->req_id > 0)
 				in_q->last_applied_idx = idx;
@@ -2000,7 +2133,12 @@ static struct cam_req_mgr_core_link *__cam_req_mgr_reserve_link(
 	in_q->num_slots = 0;
 	link->state = CAM_CRM_LINK_STATE_IDLE;
 	link->parent = (void *)session;
+#ifdef __CAMERA_EDITOR__
+	for (i = 0; i < MAXIMUM_LINKS_PER_SESSION - 1; i++)
+		link->sync_link[i] = NULL;
+#else
 	link->sync_link = NULL;
+#endif
 	mutex_unlock(&link->lock);
 
 	mutex_lock(&session->lock);
@@ -2063,7 +2201,11 @@ static void __cam_req_mgr_unreserve_link(
 	struct cam_req_mgr_core_session *session,
 	struct cam_req_mgr_core_link *link)
 {
+#ifdef __CAMERA_EDITOR__
+	int i, j;
+#else
 	int i;
+#endif
 
 	if (!session || !link) {
 		CAM_ERR(CAM_CRM, "NULL session/link ptr %pK %pK",
@@ -2079,6 +2221,21 @@ static void __cam_req_mgr_unreserve_link(
 		return;
 	}
 
+#ifdef __CAMERA_EDITOR__
+	for (i = 0; i < MAXIMUM_LINKS_PER_SESSION; i++) {
+		if (session->links[i] == link)
+			session->links[i] = NULL;
+		for (j = 0; j < MAXIMUM_LINKS_PER_SESSION - 1; j++) {
+			if (link->sync_link[j]) {
+				if (link->sync_link[j] == session->links[i])
+					session->links[i]->sync_link[j] = NULL;
+			}
+		}
+	}
+
+	for (j = 0; j < MAXIMUM_LINKS_PER_SESSION - 1; j++)
+		link->sync_link[j] = NULL;
+#else
 	for (i = 0; i < MAXIMUM_LINKS_PER_SESSION; i++) {
 		if (session->links[i] == link)
 			session->links[i] = NULL;
@@ -2090,6 +2247,7 @@ static void __cam_req_mgr_unreserve_link(
 	}
 
 	link->sync_link = NULL;
+#endif
 	session->num_links--;
 	CAM_DBG(CAM_CRM, "Active session links (%d)", session->num_links);
 	mutex_unlock(&session->lock);
@@ -2226,7 +2384,11 @@ end:
  */
 int cam_req_mgr_process_sched_req(void *priv, void *data)
 {
+#ifdef __CAMERA_EDITOR__
+	int                               rc = 0, i;
+#else
 	int                               rc = 0;
+#endif
 	struct cam_req_mgr_sched_request *sched_req = NULL;
 	struct cam_req_mgr_core_link     *link = NULL;
 	struct cam_req_mgr_req_queue     *in_q = NULL;
@@ -2286,8 +2448,15 @@ int cam_req_mgr_process_sched_req(void *priv, void *data)
 			link->initial_sync_req = slot->req_id;
 	} else {
 		link->initial_sync_req = -1;
+#ifdef __CAMERA_EDITOR__
+		for (i = 0; i < link->num_sync_links; i++) {
+			if (link->sync_link[i])
+				link->sync_link[i]->initial_sync_req = -1;
+		}
+#else
 		if (link->sync_link)
 			link->sync_link->initial_sync_req = -1;
+#endif
 	}
 
 	mutex_unlock(&link->req.lock);
@@ -2510,7 +2679,11 @@ int cam_req_mgr_process_error(void *priv, void *data)
 			__cam_req_mgr_tbl_set_all_skip_cnt(&link->req.l_tbl);
 			in_q->rd_idx = idx;
 			in_q->slot[idx].status = CRM_SLOT_STATUS_REQ_ADDED;
+#ifdef __CAMERA_EDITOR__
+			if (link->sync_link[0]) {
+#else
 			if (link->sync_link) {
+#endif
 				in_q->slot[idx].sync_mode = 0;
 				__cam_req_mgr_inc_idx(&idx, 1,
 					link->req.l_tbl->num_slots);
@@ -2572,6 +2745,10 @@ static int cam_req_mgr_process_trigger(void *priv, void *data)
 	struct cam_req_mgr_core_link        *link = NULL;
 	struct cam_req_mgr_req_queue        *in_q = NULL;
 	struct crm_task_payload             *task_data = NULL;
+#ifdef __CAMERA_EDITOR__
+	int                                  reset_step = 0;
+	int                                  i = 0;
+#endif
 
 	if (!data || !priv) {
 		CAM_ERR(CAM_CRM, "input args NULL %pK %pK", data, priv);
@@ -2599,6 +2776,22 @@ static int cam_req_mgr_process_trigger(void *priv, void *data)
 				in_q->last_applied_idx = -1;
 			if (idx == in_q->rd_idx)
 				__cam_req_mgr_dec_idx(&idx, 1, in_q->num_slots);
+#ifdef __CAMERA_EDITOR__
+			reset_step = link->max_delay;
+			for (i = 0; i < link->num_sync_links; i++) {
+				if (link->sync_link[i]) {
+					if ((link->in_msync_mode) &&
+						(link->sync_link[i]->max_delay >
+							reset_step))
+						reset_step =
+						link->sync_link[i]->max_delay;
+				}
+			}
+
+			__cam_req_mgr_dec_idx(
+				&idx, reset_step + 1,
+				in_q->num_slots);
+#endif
 			__cam_req_mgr_reset_req_slot(link, idx);
 		}
 	}
@@ -3756,6 +3949,112 @@ end:
 	return rc;
 }
 
+#ifdef __CAMERA_EDITOR__
+int cam_req_mgr_sync_config(
+	struct cam_req_mgr_sync_mode *sync_info)
+{
+	int                              i, j, rc = 0;
+	int                              sync_idx = 0;
+	struct cam_req_mgr_core_session *cam_session;
+	struct cam_req_mgr_core_link    *link[MAX_LINKS_PER_SESSION];
+
+	if (!sync_info) {
+		CAM_ERR(CAM_CRM, "NULL pointer");
+		return -EINVAL;
+	}
+
+	if ((sync_info->num_links < 0) ||
+		(sync_info->num_links >
+		MAX_LINKS_PER_SESSION)) {
+		CAM_ERR(CAM_CRM, "Invalid num links %d", sync_info->num_links);
+		return -EINVAL;
+	}
+
+	if ((sync_info->sync_mode != CAM_REQ_MGR_SYNC_MODE_SYNC) &&
+		(sync_info->sync_mode != CAM_REQ_MGR_SYNC_MODE_NO_SYNC)) {
+		CAM_ERR(CAM_CRM, "Invalid sync mode %d", sync_info->sync_mode);
+		return -EINVAL;
+	}
+
+	if ((!sync_info->link_hdls[0]) || (!sync_info->link_hdls[1])) {
+		CAM_WARN(CAM_CRM, "Invalid link handles 0x%x 0x%x",
+			sync_info->link_hdls[0], sync_info->link_hdls[1]);
+		return -EINVAL;
+	}
+
+	mutex_lock(&g_crm_core_dev->crm_lock);
+	/* session hdl's priv data is cam session struct */
+	cam_session = (struct cam_req_mgr_core_session *)
+		cam_get_device_priv(sync_info->session_hdl);
+	if (!cam_session) {
+		CAM_ERR(CAM_CRM, "NULL pointer");
+		mutex_unlock(&g_crm_core_dev->crm_lock);
+		return -EINVAL;
+	}
+
+	mutex_lock(&cam_session->lock);
+
+	CAM_DBG(CAM_CRM, "link handles %x %x",
+		sync_info->link_hdls[0], sync_info->link_hdls[1]);
+
+	for (i = 0; i < sync_info->num_links; i++) {
+		if (!sync_info->link_hdls[i]) {
+			CAM_ERR(CAM_CRM, "link handle %d is null", i);
+			rc = -EINVAL;
+			goto done;
+		}
+		link[i] = cam_get_device_priv(sync_info->link_hdls[i]);
+		if (!link[i]) {
+			CAM_ERR(CAM_CRM, "link%d NULL pointer", i);
+			rc = -EINVAL;
+			goto done;
+		}
+		link[i]->sync_link_sof_skip = false;
+		link[i]->is_master = false;
+		link[i]->in_msync_mode = false;
+		link[i]->initial_sync_req = -1;
+		link[i]->num_sync_links = 0;
+
+		for (j = 0; j < sync_info->num_links-1; j++)
+			link[i]->sync_link[j] = NULL;
+	}
+
+	if (sync_info->sync_mode == CAM_REQ_MGR_SYNC_MODE_SYNC) {
+		for (i = 0; i < sync_info->num_links; i++) {
+			j = 0;
+			sync_idx = 0;
+			CAM_DBG(CAM_REQ, "link %x adds sync link:",
+				link[i]->link_hdl);
+			while (j < sync_info->num_links) {
+				if (i != j) {
+					link[i]->sync_link[sync_idx++] = link[j];
+					link[i]->num_sync_links++;
+					CAM_DBG(CAM_REQ, "sync_link[%d] : %x",
+						sync_idx-1, link[j]->link_hdl);
+				}
+				j++;
+			}
+				link[i]->initial_skip = true;
+				link[i]->sof_timestamp = 0;
+			}
+	} else {
+		for (j = 0; j < sync_info->num_links; j++) {
+			link[j]->initial_skip = true;
+			link[j]->sof_timestamp = 0;
+		}
+	}
+	cam_session->sync_mode = sync_info->sync_mode;
+	CAM_DBG(CAM_CRM,
+		"Sync config completed on %d links with sync_mode %d",
+		sync_info->num_links, sync_info->sync_mode);
+
+done:
+	mutex_unlock(&cam_session->lock);
+	mutex_unlock(&g_crm_core_dev->crm_lock);
+	return rc;
+}
+
+#else
 /**
  * __cam_req_mgr_set_master_link()
  *
@@ -3885,6 +4184,7 @@ done:
 	mutex_unlock(&g_crm_core_dev->crm_lock);
 	return rc;
 }
+#endif
 
 int cam_req_mgr_flush_requests(
 	struct cam_req_mgr_flush_info *flush_info)

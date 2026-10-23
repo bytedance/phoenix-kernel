@@ -32,6 +32,17 @@ u32 ktop_stat__add;
 
 DEFINE_SPINLOCK(ktop_lock);
 
+struct work_struct  ktop_show_work;
+
+#define SEQ_printf(m, x...)                     \
+ do {                                           \
+        if (m)                                  \
+                seq_printf(m, x);               \
+        else                                    \
+                pr_info(x);                     \
+ } while (0)
+
+
 void __always_inline ktop_add(struct task_struct *p, u64 delta)
 {
 	unsigned long flags;
@@ -200,8 +211,8 @@ static int ktop_show(struct seq_file *m, void *v)
 		char comm_tg[TASK_COMM_LEN];
 		char comm_pr[TASK_COMM_LEN];
 		struct user_namespace *user_ns = current_user_ns();
-		seq_printf(m, "duration:%d total_tasks:%u\n", (u32)(delta >> 20), run_tasks);
-		seq_printf(m, "%-9s %-16s %-11s %-9s %-7s %-16s %-9s %-16s\n", "TID", "COMM", "SUM", "PID",
+		SEQ_printf(m, "duration:%d total_tasks:%u\n", (u32)(delta >> 20), run_tasks);
+		SEQ_printf(m, "%-9s %-16s %-11s %-9s %-7s %-16s %-9s %-16s\n", "TID", "COMM", "SUM", "PID",
 			   "UID", "PROCESS-COMM", "PPID", "PARENT-COMM");
 		list_for_each_prev_safe(l, o, &report_list) {
 			uid_t uid;
@@ -224,7 +235,7 @@ static int ktop_show(struct seq_file *m, void *v)
 			if (parent)
 				get_task_comm(comm_pr, parent);
 
-			seq_printf(m, "%-9d %-16s %-11u %-9d %-7d %-16s %-9d %-16s\n", p->pid, p->comm,
+			SEQ_printf(m, "%-9d %-16s %-11u %-9d %-7d %-16s %-9d %-16s\n", p->pid, p->comm,
 				   p->sched_info.ktop.sum_exec[KTOP_REPORT], p->tgid, uid,
 				   (p->group_leader != p) ? (q ? comm_tg : "EXITED") : p->comm, ppid,
 				   parent ? comm_pr : "EXITED");
@@ -278,6 +289,16 @@ static const struct file_operations ktop_fops = {
 	.release        = single_release,
 };
 
+static void ktop_show_work_func(struct work_struct *work)
+{
+	ktop_show(NULL, NULL);
+}
+
+void ktop_show_by_workqueue(void)
+{
+	queue_work(system_unbound_wq, &ktop_show_work);
+}
+
 static int __init proc_ktop_init(void)
 {
 	int i;
@@ -286,6 +307,8 @@ static int __init proc_ktop_init(void)
 	}
 
 	mutex_init(&ktop_show_lock);
+
+	INIT_WORK(&ktop_show_work, ktop_show_work_func);
 
 #ifndef KTOP_MANUAL
 	ktop_timer.expires = jiffies + msecs_to_jiffies(KTOP_INTERVAL);

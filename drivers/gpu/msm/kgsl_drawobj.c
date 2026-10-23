@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2019,2021, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 /*
@@ -69,6 +72,23 @@ void kgsl_drawobj_destroy_object(struct kref *kref)
 		kfree(SPARSEOBJ(drawobj));
 		break;
 	}
+}
+
+static void _deferred_destroy(struct work_struct *work)
+{
+	struct kgsl_drawobj *drawobj =
+		container_of(work, struct kgsl_drawobj, work);
+
+	kgsl_drawobj_destroy_object(&drawobj->refcount);
+}
+
+void kgsl_drawobj_destroy_object_defer(struct kref *kref)
+{
+	struct kgsl_drawobj *drawobj = container_of(kref,
+						    struct kgsl_drawobj, refcount);
+
+	INIT_WORK(&drawobj->work, _deferred_destroy);
+	queue_work(kgsl_driver.mem_workqueue, &drawobj->work);
 }
 
 void kgsl_dump_syncpoints(struct kgsl_device *device,
@@ -357,7 +377,8 @@ static bool drawobj_sync_fence_func(void *priv)
 	 * in another thread.
 	 */
 	if (drawobj_sync_expire(event->device, event)) {
-		kgsl_drawobj_put(&event->syncobj->base);
+		struct kgsl_drawobj *drawobj = &event->syncobj->base;
+		kref_put(&drawobj->refcount, kgsl_drawobj_destroy_object_defer);
 		return true;
 	}
 	return false;
@@ -370,7 +391,7 @@ static bool drawobj_sync_fence_func(void *priv)
  *
  * Add a new fence sync syncpoint to the sync obj.
  */
-static int drawobj_add_sync_fence(struct kgsl_device *device,
+int drawobj_add_sync_fence(struct kgsl_device *device,
 		struct kgsl_drawobj_sync *syncobj, void *priv)
 {
 	struct kgsl_cmd_syncpoint_fence *sync = priv;
@@ -427,7 +448,7 @@ static int drawobj_add_sync_fence(struct kgsl_device *device,
  *
  * Add a new sync point timestamp event to the sync obj.
  */
-static int drawobj_add_sync_timestamp(struct kgsl_device *device,
+int drawobj_add_sync_timestamp(struct kgsl_device *device,
 		struct kgsl_drawobj_sync *syncobj, void *priv)
 {
 	struct kgsl_cmd_syncpoint_timestamp *sync = priv;
@@ -478,7 +499,7 @@ static int drawobj_add_sync_timestamp(struct kgsl_device *device,
 	set_bit(event->id, &syncobj->pending);
 
 	ret = kgsl_add_event(device, &context->events, sync->timestamp,
-		drawobj_sync_func, event);
+		drawobj_sync_func, event, true);
 
 	if (ret) {
 		clear_bit(event->id, &syncobj->pending);

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2013-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/ctype.h>
@@ -472,9 +475,9 @@ static int profile_enable_get(void *data, u64 *val)
 	struct kgsl_device *device = data;
 	struct adreno_device *adreno_dev = ADRENO_DEVICE(device);
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 	*val = adreno_profile_enabled(&adreno_dev->profile);
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return 0;
 }
@@ -485,13 +488,13 @@ static int profile_enable_set(void *data, u64 val)
 	struct adreno_device *adreno_dev = ADRENO_DEVICE(device);
 	struct adreno_profile *profile = &adreno_dev->profile;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	if (val && profile->log_buffer == NULL) {
 		/* allocate profile_log_buffer the first time enabled */
 		profile->log_buffer = vmalloc(ADRENO_PROFILE_LOG_BUF_SIZE);
 		if (profile->log_buffer == NULL) {
-			mutex_unlock(&device->mutex);
+			rt_mutex_unlock(&device->lock);
 			return -ENOMEM;
 		}
 		profile->log_tail = profile->log_buffer;
@@ -500,7 +503,7 @@ static int profile_enable_set(void *data, u64 val)
 
 	profile->enabled = val;
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return 0;
 }
@@ -516,16 +519,16 @@ static ssize_t profile_assignments_read(struct file *filep,
 	char *buf, *pos;
 	ssize_t size = 0;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	if (profile->assignment_count == 0) {
-		mutex_unlock(&device->mutex);
+		rt_mutex_unlock(&device->lock);
 		return 0;
 	}
 
 	buf = kzalloc(max_size, GFP_KERNEL);
 	if (!buf) {
-		mutex_unlock(&device->mutex);
+		rt_mutex_unlock(&device->lock);
 		return -ENOMEM;
 	}
 
@@ -545,7 +548,7 @@ static ssize_t profile_assignments_read(struct file *filep,
 
 	kfree(buf);
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 	return size;
 }
 
@@ -684,7 +687,7 @@ static ssize_t profile_assignments_write(struct file *filep,
 		goto error_free;
 	}
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	if (adreno_profile_enabled(profile)) {
 		size = -EINVAL;
@@ -740,7 +743,7 @@ static ssize_t profile_assignments_write(struct file *filep,
 error_put:
 	adreno_perfcntr_active_oob_put(device);
 error_unlock:
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 error_free:
 	kfree(buf);
 	return size;
@@ -912,7 +915,7 @@ static ssize_t profile_pipe_print(struct file *filep, char __user *ubuf,
 	 * for each perf counter <cntr_reg_off> <start hi & lo> <end hi & low>
 	 */
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	while (1) {
 		/* process any results that are available into the log_buffer */
@@ -934,10 +937,10 @@ static ssize_t profile_pipe_print(struct file *filep, char __user *ubuf,
 			break;
 		}
 
-		mutex_unlock(&device->mutex);
+		rt_mutex_unlock(&device->lock);
 		set_current_state(TASK_INTERRUPTIBLE);
 		schedule_timeout(msecs_to_jiffies(100));
-		mutex_lock(&device->mutex);
+		rt_mutex_lock(&device->lock);
 
 		if (signal_pending(current)) {
 			status = 0;
@@ -945,7 +948,7 @@ static ssize_t profile_pipe_print(struct file *filep, char __user *ubuf,
 		}
 	}
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return status;
 }
@@ -959,7 +962,7 @@ static int profile_groups_print(struct seq_file *s, void *unused)
 	struct adreno_perfcount_group *group;
 	int i, j, used;
 
-	mutex_lock(&device->mutex);
+	rt_mutex_lock(&device->lock);
 
 	for (i = 0; i < counters->group_count; ++i) {
 		group = &(counters->groups[i]);
@@ -975,7 +978,7 @@ static int profile_groups_print(struct seq_file *s, void *unused)
 			group->reg_count, used);
 	}
 
-	mutex_unlock(&device->mutex);
+	rt_mutex_unlock(&device->lock);
 
 	return 0;
 }

@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2017-2018, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef _CAM_REQ_MGR_DEV_H_
@@ -22,6 +25,10 @@
  */
 struct cam_req_mgr_device {
 	struct video_device *video;
+#ifdef __CAMERA_EDITOR__
+	/*added by liubo@pico 20221128, add pico bridge private*/
+	void *cam_device_hub_private;
+#endif
 	struct v4l2_device *v4l2_dev;
 	bool subdev_nodes_created;
 	int count;

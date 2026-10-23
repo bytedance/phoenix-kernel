@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef _CAM_CDM_CORE_COMMON_H_
@@ -42,5 +45,15 @@ struct cam_cdm_bl_cb_request_entry *cam_cdm_find_request_by_bl_tag(
 	uint32_t tag, struct list_head *bl_list);
 void cam_cdm_notify_clients(struct cam_hw_info *cdm_hw,
 	enum cam_cdm_cb_status status, void *data);
+
+#ifdef __CAMERA_EDITOR__
+/*Add by liubo.leoliu@pico camrea, 20220813, modify cdm workqueue using kthread poll(multi)*/
+void cam_hw_cdm_kthread_func(struct kthread_work *work);
+int cam_hw_cdm_queue_work(struct cam_cdm_kthread_workqueue *kwork_queue,
+	struct cam_cdm_work_payload *cdm_work_payload, work_func_t func);
+int cam_hw_cdm_destory_kthread_workqueue(struct cam_cdm_kthread_workqueue *kwork_queue);
+int cam_hw_cdm_create_kthread_workqueue(struct cam_cdm_kthread_workqueue *kwork_queue,
+	int32_t num_thread, char *_name);
+#endif
 
 #endif /* _CAM_CDM_CORE_COMMON_H_ */

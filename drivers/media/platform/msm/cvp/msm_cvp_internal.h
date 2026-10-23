@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef _MSM_CVP_INTERNAL_H_
@@ -38,6 +41,9 @@
 #define SESSION_MSG_END HAL_SESSION_ERROR
 #define SYS_MSG_INDEX(__msg) (__msg - SYS_MSG_START)
 #define SESSION_MSG_INDEX(__msg) (__msg - SESSION_MSG_START)
+#ifdef __CAMERA_EDITOR__
+#define POOL_SIZE 8
+#endif
 
 #define call_core_op(c, op, args...)			\
 	(((c) && (c)->core_ops && (c)->core_ops->op) ? \
@@ -337,6 +343,12 @@ struct msm_cvp_inst {
 	struct cvp_session_prop prop;
 	u32 cur_cmd_type;
 	struct mutex fence_lock;
+#ifdef __CAMERA_EDITOR__
+	struct kthread_work   cvp_thread_work;
+	struct kthread_worker cvp_thread_worker[POOL_SIZE];
+	struct task_struct	  *created_thread[POOL_SIZE];
+	void *p_data;
+#endif
 };
 
 struct msm_cvp_fence_thread_data {

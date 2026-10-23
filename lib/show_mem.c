@@ -3,6 +3,9 @@
  *
  * Copyright (C) 2008 Johannes Weiner <hannes@saeurebad.de>
  * All code subject to the GPL version 2.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/mm.h>
@@ -59,12 +62,13 @@ void show_mem(unsigned int filter, nodemask_t *nodemask)
 	printk("%lu pages hwpoisoned\n", atomic_long_read(&num_poisoned_pages));
 #endif
 #if defined(CONFIG_QCOM_KGSL) && defined(CONFIG_ION)
-	ion_meminfo(&d);
-	pr_err("bytedance: zram_phy=%lukB, kgsl_alloc=%lukB, kgsl_pool=%lukB, dmabuf=%lukB, ion_cache=%lukB",
+	if(!in_atomic())
+		ion_meminfo(&d);
+	pr_err("bytedance: zram_phy=%lukB, kgsl_alloc=%lukB, kgsl_pool=%lukB, dmabuf=%ldkB, ion_cache=%lukB",
 	       zram_meminfo() << (PAGE_SHIFT - 10),
 	       (unsigned long)(atomic_long_read(&kgsl_driver.stats.page_alloc)) >> 10,
 	       (unsigned long)(kgsl_pool_size_total() << (PAGE_SHIFT - 10)),
-	       (unsigned long)dma_buf_total_size() >> 10,
+	       in_atomic() ? -1 : (long)((unsigned long)dma_buf_total_size() >> 10),
 	       (d.cached >> 10));
 #endif
 }

@@ -13,6 +13,9 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
  *
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 /* #define DEBUG */
@@ -783,7 +786,7 @@ static long acc_ioctl(struct file *fp, unsigned code, unsigned long value)
 	struct acc_dev *dev = fp->private_data;
 	char *src = NULL;
 	int ret;
-
+        pr_debug(" acc_ioctl %x\n",code);
 	switch (code) {
 	case ACCESSORY_GET_STRING_MANUFACTURER:
 		src = dev->manufacturer;
@@ -810,7 +813,7 @@ static long acc_ioctl(struct file *fp, unsigned code, unsigned long value)
 	}
 	if (!src)
 		return -EINVAL;
-
+        pr_info(" acc_ioctl %s\n",src);
 	ret = strlen(src) + 1;
 	if (copy_to_user((void __user *)value, src, ret))
 		ret = -EFAULT;
@@ -916,6 +919,7 @@ int acc_ctrlrequest(struct usb_composite_dev *cdev,
 	if (b_requestType == (USB_DIR_OUT | USB_TYPE_VENDOR)) {
 		if (b_request == ACCESSORY_START) {
 			dev->start_requested = 1;
+                        pr_info("b_request:ACCESSORY_START\n");
 			schedule_delayed_work(
 				&dev->start_work, msecs_to_jiffies(10));
 			value = 0;
@@ -970,15 +974,15 @@ int acc_ctrlrequest(struct usb_composite_dev *cdev,
 			*((u16 *)cdev->req->buf) = PROTOCOL_VERSION;
 			value = sizeof(u16);
 			cdev->req->complete = acc_complete_setup_noop;
-			/* clear any string left over from a previous session */
-			memset(dev->manufacturer, 0, sizeof(dev->manufacturer));
-			memset(dev->model, 0, sizeof(dev->model));
-			memset(dev->description, 0, sizeof(dev->description));
-			memset(dev->version, 0, sizeof(dev->version));
-			memset(dev->uri, 0, sizeof(dev->uri));
-			memset(dev->serial, 0, sizeof(dev->serial));
-			dev->start_requested = 0;
-			dev->audio_mode = 0;
+	               /* clear any string left over from a previous session */
+		       memset(dev->manufacturer, 0, sizeof(dev->manufacturer));
+		       memset(dev->model, 0, sizeof(dev->model));
+                       memset(dev->description, 0, sizeof(dev->description));
+		       memset(dev->version, 0, sizeof(dev->version));
+		       memset(dev->uri, 0, sizeof(dev->uri));
+	               memset(dev->serial, 0, sizeof(dev->serial));
+		       dev->start_requested = 0;
+		       dev->audio_mode = 0;
 		}
 	}
 
@@ -1001,6 +1005,26 @@ err:
 	return value;
 }
 EXPORT_SYMBOL_GPL(acc_ctrlrequest);
+
+int acc_ctrlrequest_composite(struct usb_composite_dev *cdev,
+			      const struct usb_ctrlrequest *ctrl)
+{
+	u16 w_length = le16_to_cpu(ctrl->wLength);
+
+	if (w_length > USB_COMP_EP0_BUFSIZ) {
+		if (ctrl->bRequestType & USB_DIR_IN) {
+			/* Cast away the const, we are going to overwrite on purpose. */
+			__le16 *temp = (__le16 *)&ctrl->wLength;
+
+			*temp = cpu_to_le16(USB_COMP_EP0_BUFSIZ);
+			w_length = USB_COMP_EP0_BUFSIZ;
+		} else {
+			return -EINVAL;
+		}
+	}
+	return acc_ctrlrequest(cdev, ctrl);
+}
+EXPORT_SYMBOL_GPL(acc_ctrlrequest_composite);
 
 static int
 __acc_function_bind(struct usb_configuration *c,
@@ -1127,7 +1151,7 @@ acc_function_unbind(struct usb_configuration *c, struct usb_function *f)
 static void acc_start_work(struct work_struct *data)
 {
 	char *envp[2] = { "ACCESSORY=START", NULL };
-
+        pr_info("send uevent ACCESSORY=START\n");    
 	kobject_uevent_env(&acc_device.this_device->kobj, KOBJ_CHANGE, envp);
 }
 
@@ -1290,6 +1314,15 @@ static int acc_setup(void)
 	INIT_LIST_HEAD(&dev->dead_hid_list);
 	INIT_DELAYED_WORK(&dev->start_work, acc_start_work);
 	INIT_WORK(&dev->hid_work, acc_hid_work);
+
+        strcpy(dev->manufacturer, "PicoStreaming");
+	strcpy(dev->model, "AccessoryChat");
+	strcpy(dev->description,"Accessory Chat");
+	strcpy(dev->version,  "1.0");
+	strcpy(dev->uri,"http://www.android.com");
+	strcpy(dev->serial,  "1234567890");
+        dev->start_requested = 0;
+	dev->audio_mode = 0;
 
 	/* _acc_dev must be set before calling usb_gadget_register_driver */
 	_acc_dev = dev;

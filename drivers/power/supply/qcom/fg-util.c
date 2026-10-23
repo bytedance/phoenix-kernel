@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2019 The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/of.h>
@@ -895,6 +898,8 @@ int fg_get_msoc_raw(struct fg_dev *fg, int *val)
 	return 0;
 }
 
+#define REMAP_SOC_RAW		64
+#define REMAP_CAPACITY		20
 int fg_get_msoc(struct fg_dev *fg, int *msoc)
 {
 	int rc;
@@ -913,9 +918,20 @@ int fg_get_msoc(struct fg_dev *fg, int *msoc)
 		*msoc = 100;
 	else if (*msoc == 0)
 		*msoc = 0;
+	else if (*msoc < REMAP_SOC_RAW)
+		/*
+		 * msoc_raw -> msoc
+		 * 1-63 -> 1-20
+		 */
+		*msoc = (*msoc * REMAP_CAPACITY) / (REMAP_SOC_RAW) + 1;
 	else
-		*msoc = DIV_ROUND_CLOSEST((*msoc - 1) * (FULL_CAPACITY - 2),
-				FULL_SOC_RAW - 2) + 1;
+		/*
+		 * msoc_raw -> msoc
+		 * 64-254 -> 20-99
+		 */
+		*msoc = ((*msoc - REMAP_SOC_RAW) * (FULL_CAPACITY - REMAP_CAPACITY) /
+				(FULL_SOC_RAW - REMAP_SOC_RAW)) + REMAP_CAPACITY;
+
 	return 0;
 }
 

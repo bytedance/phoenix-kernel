@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef _CAM_CCI_DEV_H_
@@ -272,6 +275,10 @@ struct cam_sensor_cci_client {
 	uint16_t retries;
 	uint16_t id_map;
 	uint16_t cci_device;
+#ifdef __CAMERA_EDITOR__
+        //fangxiaofei@pico camera 20221211, add control type for Hal to determine I2C control type
+        uint8_t  control_type;
+#endif
 };
 
 struct cam_cci_ctrl {

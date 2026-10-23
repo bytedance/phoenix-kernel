@@ -552,6 +552,16 @@ config PSI_DEFAULT_DISABLED
 
 	  Say N if unsure.
 
+config PSI_CGROUP_V1
+    bool "Support PSI under cgroup v1"
+    default n
+    depends on PSI
+    help
+      If set, pressure stall information tracking will be used
+      for cgroup v1 other than v2.
+
+      Say N if unsure.
+
 config PSI_FTRACE
 	bool "Insert debug hooks for PSI ftrace events"
 	default n
@@ -2160,3 +2170,40 @@ config UI_FIRST
 	bool
 	default y
 
+config GRAPHIC_SWAP
+	bool
+	default y
+
+config PROC_SCHED_METRICS
+       bool "debug config for sched metrics"
+       default n
+       depends on SCHED_INFO
+       help
+         Provide a node to show sched metrics for online metrics sched performance
+
+config CPUSET_PROMOTION
+        bool "turn key for cpuset promotion modification"
+        default n
+        help
+          Cpuset promotion select cpu function is under this config
+
+config CPUSET_PROMOTION_BALANCE
+        bool "turn key for cpuset promotion balance modification"
+        default n
+        depends on CPUSET_PROMOTION
+        help
+          Cpuset promotion balance modification is under this config
+
+config CPUSET_PROMOTION_TEST
+        bool "turn key for cpuset promotion debug function"
+        default n
+        depends on CPUSET_PROMOTION
+        help
+          Provide proc node to show and set cpuset promotion for task
+
+config CPUSET_PROMOTION_LOAD_TRACK
+        bool "turn key for cpuset promotion load track modification"
+        default n
+        depends on CPUSET_PROMOTION
+        help
+          Cpuset promotion load track modification is under this config

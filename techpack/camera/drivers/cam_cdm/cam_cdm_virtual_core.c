@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2019, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/delay.h>
@@ -180,11 +183,15 @@ int cam_virtual_cdm_submit_bl(struct cam_hw_info *cdm_hw,
 					payload->irq_status = 0x2;
 					payload->irq_data = core->bl_tag;
 					payload->hw = cdm_hw;
+#ifdef __CAMERA_EDITOR__
+					cam_hw_cdm_queue_work(&core->work_queue, payload, cam_virtual_cdm_work);
+#else
 					INIT_WORK((struct work_struct *)
 						&payload->work,
 						cam_virtual_cdm_work);
 					queue_work(core->work_queue,
 						&payload->work);
+#endif
 					}
 			}
 			core->bl_tag++;
@@ -277,9 +284,16 @@ int cam_virtual_cdm_probe(struct platform_device *pdev)
 	cdm_core->id = CAM_CDM_VIRTUAL;
 	memcpy(cdm_core->name, CAM_CDM_VIRTUAL_NAME,
 		sizeof(CAM_CDM_VIRTUAL_NAME));
+#ifdef __CAMERA_EDITOR__
+	if(0 != cam_hw_cdm_create_kthread_workqueue(&cdm_core->work_queue, CAM_CDM_INFLIGHT_WORKS, cdm_core->name)) {
+		CAM_ERR(CAM_CDM, "can not create kthread workqueue");
+		goto cpas_registration_failed;
+	}
+#else
 	cdm_core->work_queue = alloc_workqueue(cdm_core->name,
 		WQ_UNBOUND | WQ_MEM_RECLAIM | WQ_SYSFS,
 		CAM_CDM_INFLIGHT_WORKS);
+#endif
 	cdm_core->ops = NULL;
 
 	cpas_parms.cam_cpas_client_cb = cam_cdm_cpas_cb;
@@ -314,8 +328,12 @@ intf_registration_failed:
 	cam_cpas_unregister_client(cdm_core->cpas_handle);
 cpas_registration_failed:
 	kfree(cdm_hw->soc_info.soc_private);
+#ifdef __CAMERA_EDITOR__
+	cam_hw_cdm_destory_kthread_workqueue(&cdm_core->work_queue);
+#else
 	flush_workqueue(cdm_core->work_queue);
 	destroy_workqueue(cdm_core->work_queue);
+#endif
 	mutex_unlock(&cdm_hw->hw_mutex);
 	mutex_destroy(&cdm_hw->hw_mutex);
 soc_load_failed:
@@ -369,8 +387,12 @@ int cam_virtual_cdm_remove(struct platform_device *pdev)
 		return rc;
 	}
 
+#ifdef __CAMERA_EDITOR__
+	cam_hw_cdm_destory_kthread_workqueue(&cdm_core->work_queue);
+#else
 	flush_workqueue(cdm_core->work_queue);
 	destroy_workqueue(cdm_core->work_queue);
+#endif
 	mutex_destroy(&cdm_hw->hw_mutex);
 	kfree(cdm_hw->soc_info.soc_private);
 	kfree(cdm_hw->core_info);

@@ -1,0 +1,10 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#ifndef _PHOENIX_PRODUCT_CONFIG_H_
+#define _PHOENIX_PRODUCT_CONFIG_H_
+
+#define FEAT_EGL_STATISTIC 1
+#define FEAT_ONEWAY_BINDER_STAT 0
+#define FEAT_LAB_TAG 0
+#define FEAT_AVC_CLEAN 0
+
+#endif /* _PHOENIX_PRODUCT_CONFIG_H_ */

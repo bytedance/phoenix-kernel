@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
+// This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+// affiliates on 2022/10/15
 #include <linux/mm.h>
 #include <linux/vmacache.h>
 #include <linux/hugetlb.h>
@@ -14,6 +16,9 @@
 #include <linux/swap.h>
 #include <linux/sched/mm.h>
 #include <linux/swapops.h>
+#ifdef CONFIG_GRAPHIC_SWAP
+#include <linux/swapops-ext.h>
+#endif
 #include <linux/mmu_notifier.h>
 #include <linux/page_idle.h>
 #include <linux/shmem_fs.h>
@@ -41,6 +46,9 @@ DEFINE_SPINLOCK(swap_free_lock);
 struct task_struct *swap_free_monitor = NULL;
 bool swap_wear_out = false;
 bool swap_free_need_report = false;
+#ifdef CONFIG_GRAPHIC_SWAP
+struct mem_swap_ops *graphic_swap_ops = NULL;
+#endif
 
 void task_mem(struct seq_file *m, struct mm_struct *mm)
 {
@@ -1751,6 +1759,11 @@ enum reclaim_type {
 	RECLAIM_ALL,
 	RECLAIM_RANGE,
 	RECLAIM_STORAGE,
+#ifdef CONFIG_GRAPHIC_SWAP
+    RECLAIM_GRAPHIC,
+    RECLAIM_GRAPHIC_IN,
+    RECLAIM_GRAPHIC_DEBUG,
+#endif
 	RECLAIM_CANCEL,
 };
 
@@ -1805,13 +1818,21 @@ bool reclaim_being_cancelled(struct mm_struct *mm)
 	return (test_bit(MMF_RECLAIM_TO_STORAGE_START, &mm->flags) &&
 		test_bit(MMF_RECLAIM_TO_STORAGE_STOP, &mm->flags));
 }
+#ifdef CONFIG_GRAPHIC_SWAP
+unsigned long sum_storage_swap_out (enum vm_event_item type)
+#else
 unsigned long sum_storage_swap_out ()
+#endif
 {
 	unsigned long swap_write_stats=0;
 	int cpu;
 	for_each_online_cpu(cpu) {
 		struct vm_event_state *this = &per_cpu(vm_event_states, cpu);
+#ifdef CONFIG_GRAPHIC_SWAP
+		swap_write_stats += this->event[type];
+#else
 		swap_write_stats += this->event[STORAGE_SWAP_OUT];
+#endif
 	}
 	return swap_write_stats;
 }
@@ -1852,6 +1873,14 @@ static ssize_t reclaim_write(struct file *file, const char __user *buf,
 	}
 	else if (!strcmp(type_buf, "cancel"))
 		type = RECLAIM_CANCEL;
+#ifdef CONFIG_GRAPHIC_SWAP
+	else if (!strcmp(type_buf, "graphic"))
+		type = RECLAIM_GRAPHIC;
+	else if (!strcmp(type_buf, "graphic_in"))
+		type = RECLAIM_GRAPHIC_IN;
+	else if (!strcmp(type_buf, "graphic_debug"))
+		type = RECLAIM_GRAPHIC_DEBUG;
+#endif
 	else if (isdigit(*type_buf))
 		type = RECLAIM_RANGE;
 	else
@@ -1891,6 +1920,20 @@ static ssize_t reclaim_write(struct file *file, const char __user *buf,
 	task = get_proc_task(file->f_path.dentry->d_inode);
 	if (!task)
 		return -ESRCH;
+#ifdef CONFIG_GRAPHIC_SWAP
+	if (type == RECLAIM_GRAPHIC && graphic_swap_ops) {
+		graphic_swap_ops->swap_out(task);
+		goto out;
+	}
+	if (type == RECLAIM_GRAPHIC_IN && graphic_swap_ops) {
+		graphic_swap_ops->swap_in(task);
+		goto out;
+	}
+	if (type == RECLAIM_GRAPHIC_DEBUG && graphic_swap_ops) {
+		graphic_swap_ops->swap_debug(task);
+		goto out;
+	}
+#endif
 
 	mm = get_task_mm(task);
 	if (!mm)
@@ -1918,7 +1961,12 @@ static ssize_t reclaim_write(struct file *file, const char __user *buf,
 			goto mm_out;
 		}
 		swap = get_mm_counter(mm, MM_SWAPENTS);
+#ifdef CONFIG_GRAPHIC_SWAP
+		pr_info("pushswap: comm=%s pid=%d <start>: swap+zram=%lu kB, write_stats=%lu PG\n",
+                task->comm, task->pid, swap << (PAGE_SHIFT-10), sum_storage_swap_out(STORAGE_SWAP_OUT));
+#else
 		pr_info("pushswap: comm=%s pid=%d <start>: swap+zram=%lu kB, write_stats=%lu PG\n", task->comm, task->pid, swap << (PAGE_SHIFT-10), sum_storage_swap_out());
+#endif
 		print_swapinfo();
 		reclaim_walk.pmd_entry = reclaim_pte_range_bytedance;
 	}
@@ -1959,7 +2007,12 @@ static ssize_t reclaim_write(struct file *file, const char __user *buf,
 	}
 	if ((type == RECLAIM_STORAGE) && !reclaim_being_cancelled(mm)) {
 		swap = get_mm_counter(mm, MM_SWAPENTS);
+#ifdef CONFIG_GRAPHIC_SWAP
+		pr_info("pushswap: pid=%d <before reclaim zram>: swap+zram=%lu kB, write_stats=%lu PG \n",
+                task->pid, swap << (PAGE_SHIFT-10), sum_storage_swap_out(STORAGE_SWAP_OUT));
+#else
 		pr_info("pushswap: pid=%d <before reclaim zram>: swap+zram=%lu kB, write_stats=%lu PG \n", task->pid, swap << (PAGE_SHIFT-10), sum_storage_swap_out());
+#endif
 		print_swapinfo();
 		set_bit(MMF_RECLAIM_TO_STORAGE_HANDLE_COMPRESSED_MEM, &mm->flags);
 		for (vma = mm->mmap; vma; vma = vma->vm_next) {
@@ -2464,6 +2517,9 @@ bool __update_budget_file(unsigned long budget_init, unsigned long budget_remain
 void update_budget_file(const char *scenario, bool init, bool force_print)
 {
 	unsigned long swap_write_stats = 0;
+#ifdef CONFIG_GRAPHIC_SWAP
+	unsigned long gswap_write_stats = 0;
+#endif
 	unsigned long amount;
 	unsigned int swap_free = 0;
 	bool ret;
@@ -2474,11 +2530,19 @@ void update_budget_file(const char *scenario, bool init, bool force_print)
 		return;
 	}
 	mutex_unlock(&swap_budget_mutex);
-
+#ifdef CONFIG_GRAPHIC_SWAP
+	swap_write_stats = sum_storage_swap_out(STORAGE_SWAP_OUT);
+	gswap_write_stats = sum_storage_swap_out(GRAPHIC_SWAP_OUT);
+#else
 	swap_write_stats = sum_storage_swap_out();
+#endif
 	bytedance_get_swap_free(&swap_free);
 	mutex_lock(&swap_budget_mutex);
+#ifdef CONFIG_GRAPHIC_SWAP
+	amount = (swap_write_stats + gswap_write_stats - swap_write_stats_today_morning) << (PAGE_SHIFT - 10);
+#else
 	amount = (swap_write_stats - swap_write_stats_today_morning) << (PAGE_SHIFT - 10);
+#endif
 	if (swap_write_budget > amount) {
 		amount = swap_write_budget - amount + SWAP_APP_PUSH_SIZE/2 -1;
 		amount = amount/SWAP_APP_PUSH_SIZE;
@@ -2488,7 +2552,12 @@ void update_budget_file(const char *scenario, bool init, bool force_print)
 	ret = __update_budget_file((swap_write_budget + SWAP_APP_PUSH_SIZE/2 -1)/SWAP_APP_PUSH_SIZE, amount, swap_free, init);
 	mutex_unlock(&swap_budget_mutex);
 	if (ret || force_print)
+#ifdef CONFIG_GRAPHIC_SWAP
+		pr_info("pushswap: %s:  budget=%lu kB, morning_stats=%lu PG, write_stats=%lu PG, gswap_stats=%lu PG, swap_free=%d kB\n",
+				scenario, swap_write_budget, swap_write_stats_today_morning, swap_write_stats, gswap_write_stats, swap_free);
+#else
 		pr_info("pushswap: %s:  budget=%lu kB, morning_stats=%lu PG, write_stats=%lu PG, swap_free=%d kB\n", scenario, swap_write_budget, swap_write_stats_today_morning, swap_write_stats, swap_free);
+#endif
 }
 
 int swap_budget_handler(struct ctl_table *table, int write,
@@ -2519,7 +2588,12 @@ int swap_budget_handler(struct ctl_table *table, int write,
 		swap_wear_out = false;
 		swap_write_budget = (*data)*1000000;
 	}
+#ifdef CONFIG_GRAPHIC_SWAP
+	swap_write_stats_today_morning = sum_storage_swap_out(STORAGE_SWAP_OUT);
+	swap_write_stats_today_morning += sum_storage_swap_out(GRAPHIC_SWAP_OUT);
+#else
 	swap_write_stats_today_morning = sum_storage_swap_out();
+#endif
 	mutex_unlock(&swap_budget_mutex);
 	update_budget_file("init", true, true);
 done:

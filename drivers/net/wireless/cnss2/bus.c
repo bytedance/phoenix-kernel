@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Copyright (c) 2018-2020, The Linux Foundation. All rights reserved. */
+/* Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
+ */
+/* Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved. */
 
 #include "bus.h"
 #include "debug.h"
@@ -267,6 +272,16 @@ void cnss_bus_collect_dump_info(struct cnss_plat_data *plat_priv, bool in_panic)
 	}
 }
 
+void cnss_bus_collect_wlancrash_info(struct cnss_plat_data *plat_priv, int reason, struct wlan_crash_trace *trace)
+{
+	if (!plat_priv)
+		return;
+
+	cnss_pci_get_state(plat_priv, trace);
+	if (reason == CNSS_REASON_RDDM) {
+		cnss_pci_get_rddm_sfrinfo(plat_priv, trace);
+	}
+}
 void cnss_bus_device_crashed(struct cnss_plat_data *plat_priv)
 {
 	if (!plat_priv)
@@ -462,6 +477,21 @@ int cnss_bus_check_link_status(struct cnss_plat_data *plat_priv)
 		cnss_pr_dbg("Unsupported bus type: %d\n",
 			    plat_priv->bus_type);
 		return 0;
+	}
+}
+
+int cnss_bus_recover_link_down(struct cnss_plat_data *plat_priv)
+{
+	if (!plat_priv)
+		return -ENODEV;
+
+	switch (plat_priv->bus_type) {
+	case CNSS_BUS_PCI:
+		return cnss_pci_recover_link_down(plat_priv->bus_priv);
+	default:
+		cnss_pr_dbg("Unsupported bus type: %d\n",
+			    plat_priv->bus_type);
+		return -EINVAL;
 	}
 }
 

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/delay.h>
@@ -691,12 +694,20 @@ irqreturn_t cam_hw_cdm_irq(int irq_num, void *data)
 			cdm_hw->soc_info.index);
 		CAM_DBG(CAM_CDM, "Got payload=%d", payload->irq_status);
 		payload->hw = cdm_hw;
+#ifndef __CAMERA_EDITOR__
+		/*Add by liubo.leoliu@pico camrea, 20220813, modify cdm workqueue using kthread poll(multi)*/
 		INIT_WORK((struct work_struct *)&payload->work,
 			cam_hw_cdm_work);
+#endif
 		if (payload->irq_status &
 			CAM_CDM_IRQ_STATUS_INFO_INLINE_IRQ_MASK)
 			atomic_inc(&cdm_core->work_record);
+#ifdef __CAMERA_EDITOR__
+		/*Add by liubo.leoliu@pico camrea, 20220813, modify cdm workqueue using kthread poll(multi)*/
+		work_status = cam_hw_cdm_queue_work(&cdm_core->work_queue, payload, cam_hw_cdm_work);
+#else
 		work_status = queue_work(cdm_core->work_queue, &payload->work);
+#endif
 		if (work_status == false) {
 			CAM_ERR(CAM_CDM, "Failed to queue work for irq=0x%x",
 				payload->irq_status);
@@ -948,10 +959,17 @@ int cam_hw_cdm_probe(struct platform_device *pdev)
 		cam_hw_cdm_iommu_fault_handler, cdm_hw);
 
 	cdm_core->iommu_hdl.secure = -1;
-
+#ifdef __CAMERA_EDITOR__
+	/*Add by liubo.leoliu@pico camrea, 20220813, modify cdm workqueue using kthread poll(multi)*/
+	if(0 != cam_hw_cdm_create_kthread_workqueue(&cdm_core->work_queue, CAM_CDM_INFLIGHT_WORKS, cdm_core->name)) {
+		CAM_ERR(CAM_CDM, "can not create kthread workqueue");
+		goto destroy_non_secure_hdl;
+	}
+#else
 	cdm_core->work_queue = alloc_workqueue(cdm_core->name,
 		WQ_UNBOUND | WQ_MEM_RECLAIM | WQ_SYSFS,
 		CAM_CDM_INFLIGHT_WORKS);
+#endif
 
 	rc = cam_soc_util_request_platform_resource(&cdm_hw->soc_info,
 			cam_hw_cdm_irq, cdm_hw);
@@ -1072,8 +1090,13 @@ release_platform_resource:
 	if (cam_soc_util_release_platform_resource(&cdm_hw->soc_info))
 		CAM_ERR(CAM_CDM, "Release platform resource failed");
 
+#ifdef __CAMERA_EDITOR__
+	/*Add by liubo.leoliu@pico camrea, 20220813, modify cdm workqueue using kthread poll(multi)*/
+	cam_hw_cdm_destory_kthread_workqueue(&cdm_core->work_queue);
+#else
 	flush_workqueue(cdm_core->work_queue);
 	destroy_workqueue(cdm_core->work_queue);
+#endif
 destroy_non_secure_hdl:
 	cam_smmu_set_client_page_fault_handler(cdm_core->iommu_hdl.non_secure,
 		NULL, cdm_hw);
@@ -1142,9 +1165,13 @@ int cam_hw_cdm_remove(struct platform_device *pdev)
 	if (cam_soc_util_release_platform_resource(&cdm_hw->soc_info))
 		CAM_ERR(CAM_CDM, "Release platform resource failed");
 
+#ifdef __CAMERA_EDITOR__
+	/*Add by liubo.leoliu@pico camrea, 20220813, modify cdm workqueue using kthread poll(multi)*/
+	cam_hw_cdm_destory_kthread_workqueue(&cdm_core->work_queue);
+#else
 	flush_workqueue(cdm_core->work_queue);
 	destroy_workqueue(cdm_core->work_queue);
-
+#endif
 	if (cam_smmu_destroy_handle(cdm_core->iommu_hdl.non_secure))
 		CAM_ERR(CAM_CDM, "Release iommu secure hdl failed");
 	cam_smmu_unset_client_page_fault_handler(

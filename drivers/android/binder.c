@@ -13,6 +13,9 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
  *
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 /*
@@ -87,6 +90,7 @@
 
 #include "binder_alloc.h"
 #include "binder_trace.h"
+#include <config/ProductConfig.h>
 
 static HLIST_HEAD(binder_deferred_list);
 static DEFINE_MUTEX(binder_deferred_lock);
@@ -107,12 +111,23 @@ static atomic_t binder_last_id;
 #define CONFIG_UI_FIRST 0
 #endif
 
+// XR: [FEAT_ONEWAY_BINDER_STAT] {@
+#ifndef FEAT_ONEWAY_BINDER_STAT
+#define FEAT_ONEWAY_BINDER_STAT 0
+#endif
+// @}
+
 #if CONFIG_UI_FIRST
 #define IS_UI_FIRST(task) (task->ui_priority)
 #else
 #define IS_UI_FIRST(task) (0)
 #endif
 
+// XR: [FEAT_ONEWAY_BINDER_STAT] {@
+#if FEAT_ONEWAY_BINDER_STAT
+int binder_oneway_transact_stat(struct binder_proc *proc, int handle, uint32_t *ubuf);
+#endif
+// @}
 //maintaining all the binder_proc of different domains, freeze a binder_proc's task if all the binder_procs are idle
 static struct list_head freezing_binder_procs;
 static struct list_head freeze_lite_binder_procs;
@@ -144,6 +159,20 @@ static inline void binder_stop_proc_for_lightning(struct task_struct *task, stru
 //@}
 BINDER_DEBUG_ENTRY(proc);
 
+//Smt: [FEAT_ASYNC_BINDER_BUFFER_OPTIMIZE] {@
+static atomic_t same_code_count = ATOMIC_INIT(0);
+#undef GET_THREAD_BACKTRACE_SIGNAL
+#define GET_THREAD_BACKTRACE_SIGNAL 58
+int binder_handle_buffer_alloc(struct binder_proc *proc,
+                            int is_async,
+                            struct binder_node *node,
+                            unsigned int code);
+
+void binder_stat_get_remote_pids(struct binder_remote_pids * remote_pids,
+                                bool get_server);
+
+//@}
+
 /* This is only defined in include/asm-arm/sizes.h */
 #ifndef SZ_1K
 #define SZ_1K                               0x400
@@ -174,6 +203,9 @@ enum {
 //Smt: [FEAT_FREEZE] {@
 	BINDER_DEBUG_FREEZE                 = 1U << 22,
 	BINDER_DEBUG_FREEZE_V1              = 1U << 23,
+//@}
+//Smt: [FEAT_ASYNC_BINDER_BUFFER_OPTIMIZE] {@
+    BINDER_DEBUG_TRANSACTION_OPT  = 1U << 24,
 //@}
 };
 //Smt: [FEAT_FREEZE] {@
@@ -450,6 +482,9 @@ struct binder_node {
 	};
 	bool has_async_transaction;
 	struct list_head async_todo;
+    //Smt: [FEAT_ASYNC_BINDER_BUFFER_OPTIMIZE] {@
+    unsigned int pending_max_count_code; //protected by @lock
+    //@}
 };
 
 struct binder_ref_death {
@@ -532,6 +567,7 @@ enum binder_deferred_state {
 struct binder_priority {
 	unsigned int sched_policy;
 	int prio;
+	bool inherit_rt;
 #if CONFIG_UI_FIRST
 	uint64_t sched_mask;
 	int8_t ui_priority;
@@ -625,6 +661,9 @@ struct binder_proc {
 //Smt: [FEAT_FREEZE] {@
 	bool is_frozen;
 	int freeze_mode;
+//@}
+//Smt: [FEAT_ASYNC_BINDER_BUFFER_OPTIMIZE] {@
+	bool buffer_optimize; //protected by @inner_lock
 //@}
 };
 
@@ -1218,7 +1257,7 @@ try_freeze_proc(struct binder_proc *proc, bool need_lock) {
     }
 	mutex_unlock(&binder_procs_lock);
 
-	if (stop) {
+	if (stop && (*(&proc->tsk->signal->group_exit_code) != SIGKILL)) {
 		//may need task lock, but is fast
 		do_freeze(proc->tsk, true, need_lock);
 		return true;
@@ -1364,7 +1403,11 @@ static void binder_do_set_priority(struct task_struct *task,
 
 	priority = to_userspace_prio(policy, desired.prio);
 
+#if CONFIG_UI_FIRST
+	if (verify && is_rt_policy(policy) && !has_cap_nice && task->ui_priority == 0 && !desired.inherit_rt) {
+#else
 	if (verify && is_rt_policy(policy) && !has_cap_nice) {
+#endif
 		long max_rtprio = task_rlimit(task, RLIMIT_RTPRIO);
 
 		if (max_rtprio == 0) {
@@ -1469,7 +1512,11 @@ static void binder_transaction_priority(struct task_struct *task,
 	t->saved_priority.sched_policy = task->policy;
 	t->saved_priority.prio = task->normal_prio;
 
+#if CONFIG_UI_FIRST
+	if (!inherit_rt && is_rt_policy(desired_prio.sched_policy) && !(t->need_reply && t->priority.ui_priority != 0)) {
+#else
 	if (!inherit_rt && is_rt_policy(desired_prio.sched_policy)) {
+#endif
 		trace_binder_issues_no_set_rt_inherit(current, task, t->to_proc->context->name);
 		desired_prio.prio = NICE_TO_PRIO(0);
 		desired_prio.sched_policy = SCHED_NORMAL;
@@ -1497,12 +1544,22 @@ static void binder_transaction_priority(struct task_struct *task,
 			t->saved_priority.ui_priority = task->ui_priority;
 			task->ui_priority = t->priority.ui_priority;
 		}
+		else if (task->ui_priority > 0) {
+			t->saved_priority.ui_priority = task->ui_priority;
+		}
 		cpuset_cpus_allowed(task, &cpus_allowed);
-		if ((cpus_allowed.bits[0]&0xFF) < (t->priority.sched_mask&0xFF)) {
+		if ((cpus_allowed.bits[0]&0xFF) < (t->priority.sched_mask&0xFF) && ((cpus_allowed.bits[0]&0xFF) ^ (t->priority.sched_mask&0xFF)) > (cpus_allowed.bits[0]&0xFF)) {
 			t->saved_priority.sched_mask = cpus_allowed.bits[0] & 0xFF;
-			task->cpus_allowed.bits[0] =  (task->cpus_allowed.bits[0] | t->priority.sched_mask) & 0xFF;
+			if ((t->priority.sched_mask&0xFF) == 0x70 && (task->cpus_allowed.bits[0] & 0xF0) == 0) {
+				task->cpus_allowed.bits[0] = t->priority.sched_mask & 0xFF;
+			}
+			else {
+				task->cpus_allowed.bits[0] = (task->cpus_allowed.bits[0] | t->priority.sched_mask) & 0xFF;
+			}
 			task->nr_cpus_allowed = cpumask_weight(&task->cpus_allowed);
-			desired_prio.prio = NICE_TO_PRIO(-10);
+			if (is_fair_policy(desired_prio.sched_policy)) {
+				desired_prio.prio = NICE_TO_PRIO(-10);
+			}
 			if (task == current) {
 				binder_set_cpus(task, &task->cpus_allowed, true);
 			}
@@ -1510,6 +1567,7 @@ static void binder_transaction_priority(struct task_struct *task,
 	}
 #endif
 
+	desired_prio.inherit_rt = inherit_rt;
 	binder_set_priority(task, desired_prio);
 }
 
@@ -1602,6 +1660,9 @@ static struct binder_node *binder_init_node_ilocked(
 	node->min_priority = to_kernel_prio(node->sched_policy, priority);
 	node->accept_fds = !!(flags & FLAT_BINDER_FLAG_ACCEPTS_FDS);
 	node->inherit_rt = !!(flags & FLAT_BINDER_FLAG_INHERIT_RT);
+	if (!node->inherit_rt) {//if inherit false
+	    node->inherit_rt = !!(flags & 0x1000);//oneway binder inherit
+	}
 	node->txn_security_ctx = !!(flags & FLAT_BINDER_FLAG_TXN_SECURITY_CTX);
 	spin_lock_init(&node->lock);
 	INIT_LIST_HEAD(&node->work.entry);
@@ -2225,6 +2286,18 @@ static int binder_inc_ref_for_node(struct binder_proc *proc,
 	}
 	ret = binder_inc_ref_olocked(ref, strong, target_list);
 	*rdata = ref->data;
+	if (ret && ref == new_ref) {
+		/*
+		 * Cleanup the failed reference here as the target
+		 * could now be dead and have already released its
+		 * references by now. Calling on the new reference
+		 * with strong=0 and a tmp_refs will not decrement
+		 * the node. The new_ref gets kfree'd below.
+		 */
+		binder_cleanup_ref_olocked(new_ref);
+		ref = NULL;
+	}
+
 	binder_proc_unlock(proc);
 	if (new_ref && ref != new_ref)
 		/*
@@ -3522,7 +3595,14 @@ static void binder_transaction(struct binder_proc *proc,
 		t->priority.prio = current->normal_prio;
 	} else {
 		/* Otherwise, fall back to the default priority */
-		t->priority = target_proc->default_priority;
+		if (target_node && target_node->inherit_rt) {
+		    t->priority.sched_policy = current->policy;
+		    t->priority.prio = current->normal_prio;
+		} else {
+		    t->priority = target_proc->default_priority;
+		}
+
+
 	}
 
 	if (target_node && target_node->txn_security_ctx) {
@@ -3549,10 +3629,24 @@ static void binder_transaction(struct binder_proc *proc,
 	}
 
 	trace_binder_transaction(reply, t, target_node);
-
-	t->buffer = binder_alloc_new_buf(&target_proc->alloc, tr->data_size,
-		tr->offsets_size, extra_buffers_size,
-		!reply && (t->flags & TF_ONE_WAY));
+    //Smt: [FEAT_ASYNC_BINDER_BUFFER_OPTIMIZE] {@
+    if (binder_handle_buffer_alloc(target_proc, !reply && (t->flags & TF_ONE_WAY), target_node, t->code)) {
+        //send signal to from current thread
+        if (atomic_inc_return(&same_code_count) % 100 == 0) {
+            atomic_set(&same_code_count, 0);
+            pr_info_ratelimited("%s:send sig to %s(%d) its groupleader %s(%d) get user backtrace\n",
+                    __func__, current->comm, current->pid, 
+                    current->group_leader ? current->group_leader->comm : "unkown",
+                    current->group_leader ? current->group_leader->pid : 0);
+            force_sig(GET_THREAD_BACKTRACE_SIGNAL, current);
+        }
+        t->buffer = ERR_PTR(-ENOSPC);
+    } else {
+        t->buffer = binder_alloc_new_buf(&target_proc->alloc, tr->data_size,
+                                        tr->offsets_size, extra_buffers_size,
+                                        !reply && (t->flags & TF_ONE_WAY));
+    }
+    //@}
 	if (IS_ERR(t->buffer)) {
 		/*
 		 * -ESRCH indicates VMA cleared. The target is dying.
@@ -5333,7 +5427,6 @@ static long binder_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		ret = -ENOMEM;
 		goto err;
 	}
-
 	switch (cmd) {
 	case BINDER_WRITE_READ:
 		ret = binder_ioctl_write_read(filp, cmd, arg, thread);
@@ -5427,6 +5520,36 @@ static long binder_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		}
 		break;
 	}
+    //Smt: [FEAT_ASYNC_BINDER_BUFFER_OPTIMIZE] {@
+	case BINDER_GET_SERVER_PIDS: {
+		struct binder_remote_pids remote_pids;
+		if (copy_from_user(&remote_pids, ubuf, sizeof(remote_pids))) {
+			ret = -EFAULT;
+			goto err;
+		}
+
+		binder_stat_get_remote_pids(&remote_pids, true);
+		if (copy_to_user(ubuf, &remote_pids, sizeof(remote_pids))) {
+			ret = -EFAULT;
+			goto err;
+		}
+		break;
+	}
+	case BINDER_GET_CLIENTS_PIDS: {
+		struct binder_remote_pids remote_pids;
+		if (copy_from_user(&remote_pids, ubuf, sizeof(remote_pids))) {
+			ret = -EFAULT;
+			goto err;
+		}
+
+		binder_stat_get_remote_pids(&remote_pids, false);
+		if (copy_to_user(ubuf, &remote_pids, sizeof(remote_pids))) {
+			ret = -EFAULT;
+			goto err;
+		}
+		break;
+	}
+    //@}
 //Smt: [FEAT_FREEZE] {@
 	case BINDER_FREEZE_PID: {
 		struct binder_proc *proc;
@@ -5528,7 +5651,53 @@ static long binder_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		}
 		break;
 	}
+//@}
+    //Smt: [FEAT_GET_BINDER_SERVER_PID] {@
+	case BINDER_GET_TARGET_SERVER_THREAD_TID: {
+		int ret = get_target_proc_tid(ubuf);
+
+		if (ret != 0) {
+			goto err;
+		}
+		break;
+	}
     //@}
+
+    //Smt [FEAT_SMTEX_DEPLOYMENT][FEAT_SYSMONITOR_RENDER][FEAT_SYSMONITOR_SURFACE] {@
+  case BINDER_GET_CALLING_THREAD_ID: {
+        __s32 calling_tid = 0;
+
+		if (thread->transaction_stack == NULL) {
+			ret = -EINVAL;
+			goto err;
+		}
+		calling_tid = thread->transaction_stack->from ? thread->transaction_stack->from->pid : 0;
+		if (copy_to_user(ubuf, &calling_tid, sizeof(calling_tid))) {
+			ret = -EINVAL;
+		}
+		break;
+ }
+    //@}
+// XR: [FEAT_ONEWAY_BINDER_STAT] {@
+#if FEAT_ONEWAY_BINDER_STAT
+	case BINDER_GET_ONEWAY_TRANSACT_STAT: {
+    uint32_t *buff = kzalloc(4096, GFP_KERNEL);
+		if (!buff)
+			goto err;
+		if (copy_from_user(buff, ubuf, sizeof(uint32_t)*1)) {
+			kfree(buff);
+			goto err;
+		}
+		binder_oneway_transact_stat(proc, buff[0], buff);
+		if (copy_to_user(ubuf, buff, 4096)) {
+			kfree(buff);
+			goto err;
+		}
+		kfree(buff);
+		break;
+	}
+#endif
+//@}
 	default:
 		ret = -EINVAL;
 		goto err;
@@ -6848,4 +7017,236 @@ binder_stop_proc_for_lightning(struct task_struct *task, struct binder_proc *pro
 	}
 }
 //@}
+// XR:[FEAT_ONEWAY_BINDER_STAT] {@
+#include "binder_smt.c"
+// @}
+
+//Smt: [FEAT_ASYNC_BINDER_BUFFER_OPTIMIZE] {@
+#define BINDER_ASYNC_FREE_SPACE_SIZE_LIMIT (50 * 1024)
+#define BINDER_ASYNC_PENDING_TRANSACTION_COUNT 30
+#define BINDER_ASYNC_PENDING_TRANSACTION_SAME_CODE_COUNT 26
+struct binder_stat_remote_pid {
+    struct rb_node node;
+    int pid;
+};
+
+struct binder_node_info {
+    struct rb_node node;
+    unsigned int code;
+    size_t count;
+};
+
+static int binder_stat_insert_remote_pid(struct rb_root *root, int pid) 
+{
+    struct binder_stat_remote_pid *pids;
+    struct rb_node ** cur = &(root->rb_node), *parent = NULL;
+    while (*cur) {
+        struct binder_stat_remote_pid *data = container_of(*cur, struct binder_stat_remote_pid, node);
+        parent = *cur;
+        if (data->pid > pid) {
+            cur = &((*cur)->rb_left);
+        } else if (data->pid < pid) {
+            cur = &((*cur)->rb_right);
+        } else {
+            //pr_info("%s:same pid=%d\n", __func__, pid);
+            return -1;
+        }
+    }
+
+    pids = kzalloc(sizeof(*pids), GFP_KERNEL);
+    if (!pids)
+        return -ENOMEM;
+    pids->pid = pid;
+    rb_link_node(&pids->node, parent, cur);
+    rb_insert_color(&pids->node, root);
+    return 0;
+}
+
+void binder_stat_get_remote_pids(struct binder_remote_pids * remote_pids, bool get_server)
+{
+    struct binder_proc *proc;
+    struct binder_thread *thread;
+    struct rb_node *node;
+    struct binder_transaction *t;
+    struct binder_stat_remote_pid *data;
+    struct rb_root root_pids_tree = RB_ROOT;
+    int cur_pid;
+    struct binder_thread *from;
+    struct binder_thread *to_thread;
+    #define BINDER_PIDS_ARRAY_MAX 16
+    int pids_array[BINDER_PIDS_ARRAY_MAX] = {0};
+    int index = 0;
+    int i;
+
+    mutex_lock(&binder_procs_lock);
+    hlist_for_each_entry(proc, &binder_procs, proc_node) {
+        if (proc->pid != remote_pids->request_pid) {
+            continue;
+        }
+        //mutex_unlock(&binder_procs_lock);
+        binder_debug(BINDER_DEBUG_TRANSACTION_OPT, "%s:proc->pid=%d,proc=%p\n", __func__, proc->pid, proc);
+        binder_inner_proc_lock(proc);
+        for (node = rb_first(&proc->threads); node != NULL; node = rb_next(node)) {
+            thread = rb_entry(node, struct binder_thread, rb_node);
+            t = thread->transaction_stack;
+            while (t) {
+                spin_lock(&t->lock);
+                from = t->from;
+                to_thread = t->to_thread;
+                spin_unlock(&t->lock);
+                if (from == thread) {
+                    if (get_server) {
+                        cur_pid = 0;
+                        spin_lock(&t->lock);
+                        if (t->to_proc) {
+                            cur_pid = t->to_proc->pid;
+                            //pr_info("outgoing transaction from client pid=%d,tid=%d to server pid=%d,tid=%d\n", 
+                            //                thread->proc ? thread->proc->pid : 0, thread->pid, cur_pid, t->to_thread ? t->to_thread->pid : 0);
+                        }
+                        spin_unlock(&t->lock);
+                        if (cur_pid > 0 && index < BINDER_PIDS_ARRAY_MAX) {
+                            pids_array[index] = cur_pid;
+                            index++;
+                        }
+                    }
+                    t = t->from_parent;
+                } else if (to_thread == thread) {
+                    if (!get_server) {
+                        cur_pid = 0;
+                        spin_lock(&t->lock);
+                        if (t->from && t->from->proc) {
+                            cur_pid = t->from->proc->pid;
+                            //pr_info("incoming binder_transaction from client pid=%d,tid=%d to server pid=%d,tid=%d\n", 
+                            //                cur_pid, (t->from ? t->from->pid : 0), t->to_proc ? t->to_proc->pid : 0, t->to_thread ? t->to_thread->pid : 0);
+                            //binder_stat_insert_remote_pid(&root_pids_tree, cur_pid);
+                        }
+                        spin_unlock(&t->lock);
+                        if (cur_pid > 0 && index < BINDER_PIDS_ARRAY_MAX) {
+                            pids_array[index] = cur_pid;
+                            index++;
+                        }
+                    }
+                    t = t->to_parent;
+                } else {
+                    t = NULL;
+                }
+            }
+        }
+        binder_inner_proc_unlock(proc);
+        //mutex_lock(&binder_procs_lock);
+    }
+    mutex_unlock(&binder_procs_lock);
+    for (i = 0; i < index; i++) {
+        binder_stat_insert_remote_pid(&root_pids_tree, pids_array[i]);
+    }
+    memset(remote_pids, 0, sizeof(*remote_pids));
+    while(!RB_EMPTY_ROOT(&root_pids_tree)) {
+        struct rb_node *node = root_pids_tree.rb_node;
+        data = rb_entry(node, struct binder_stat_remote_pid, node);
+        rb_erase(node, &root_pids_tree);
+        if (data) {
+            if (remote_pids->count < BINDER_REMOTE_PIDS_MAX_COUNT) {
+                binder_debug(BINDER_DEBUG_TRANSACTION_OPT, "%s:get remote pid=%d\n", __func__, data->pid);
+                remote_pids->pid[remote_pids->count] = data->pid;
+                remote_pids->count++;
+            } else {
+                pr_err_once("%s remote pid count has exceed %d\n", __func__, BINDER_REMOTE_PIDS_MAX_COUNT);
+            }
+            kfree(data);
+        }
+    }
+#undef BINDER_PIDS_ARRAY_MAX
+}
+
+int binder_handle_buffer_alloc(struct binder_proc *proc, int is_async, struct binder_node *node, unsigned int code)
+{
+    struct binder_work *wk;
+    struct binder_transaction *tr;
+    int ret = 0;
+    bool optmize = false;
+    size_t count = 0;
+    bool has_async_transaction = false;
+    unsigned int max_count = 0;
+    size_t free_async_space = 0;
+
+    if (proc == NULL || node == NULL || 0 == code)
+        return ret;
+
+    if (!is_async)
+        return ret;
+
+    mutex_lock(&proc->alloc.mutex);
+    free_async_space = proc->alloc.free_async_space;
+    mutex_unlock(&proc->alloc.mutex);
+
+    if (free_async_space <= BINDER_ASYNC_FREE_SPACE_SIZE_LIMIT) {
+        binder_inner_proc_lock(proc); 
+        if (proc->buffer_optimize) {
+            optmize = true;
+        } else if (proc->tsk && (0 == strcmp("system_server", proc->tsk->comm))) {
+            proc->buffer_optimize = true;
+            optmize = true;
+        }
+        binder_inner_proc_unlock(proc);
+    } else {
+        binder_node_lock(node);
+        if (node->pending_max_count_code != 0) {
+            node->pending_max_count_code = 0; //reset
+            binder_debug(BINDER_DEBUG_TRANSACTION_OPT, "%s:free_async_space=%u, reset pending_max_count_code to 0,cur code is %u\n",
+                            __func__, free_async_space, code);
+        }
+        binder_node_unlock(node);
+    }
+
+    if (optmize) {
+        binder_debug(BINDER_DEBUG_TRANSACTION_OPT, "%s:pending_max_count_code=%u,code=%u\n", 
+                    __func__, node->pending_max_count_code, code);
+        binder_node_lock(node);
+        if (node->pending_max_count_code != 0 && node->pending_max_count_code == code) {
+            ret = -1;
+            binder_node_unlock(node);
+            return ret;
+        }
+
+        has_async_transaction = node->has_async_transaction;
+        binder_node_unlock(node);
+        if (has_async_transaction) {
+            binder_node_inner_lock(node);
+            list_for_each_entry(wk, &node->async_todo, entry) {
+                if (wk->type != BINDER_WORK_TRANSACTION) {
+                    //pr_info("%s: invalid work type=%d\n", __func__, wk->type);
+                    continue;
+                }
+                ++count;
+                if (count >= BINDER_ASYNC_PENDING_TRANSACTION_COUNT) {
+                    break;
+                }
+
+                tr = container_of(wk, struct binder_transaction, work);
+                if (tr) {
+                    if (tr->code == code) {
+                        max_count++;
+                    }
+                }
+                if (max_count >= BINDER_ASYNC_PENDING_TRANSACTION_SAME_CODE_COUNT) {
+                    break;
+                }
+            }
+            binder_node_inner_unlock(node);
+        }
+
+        if (unlikely(max_count < BINDER_ASYNC_PENDING_TRANSACTION_SAME_CODE_COUNT)) {
+            binder_debug(BINDER_DEBUG_TRANSACTION_OPT, "%s:code=%u, max_count=%u\n", __func__, code, max_count);
+        } else {
+            binder_node_lock(node);
+            node->pending_max_count_code = code;
+            binder_node_unlock(node);
+            binder_debug(BINDER_DEBUG_TRANSACTION_OPT, "%s: has checked maxcount code is %u, max_count=%u,count=%u\n", __func__, code, max_count, count);
+            ret = -1;
+        }
+    }
+    return ret;
+}
+//Smt @ }
+
 MODULE_LICENSE("GPL v2");

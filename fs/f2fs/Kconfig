@@ -97,3 +97,9 @@ config F2FS_FAULT_INJECTION
 	  Test F2FS to inject faults such as ENOMEM, ENOSPC, and so on.
 
 	  If unsure, say N.
+
+#added by xqzhan start
+config F2FS_RESERVE_CORE_FILES
+   bool "reserve space for core files"
+        default y
+#added by xqzhan end

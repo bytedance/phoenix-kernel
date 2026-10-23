@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2017-2019, The Linux Foundation. All rights reserved.
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #ifndef _CAM_DEBUG_UTIL_H_
@@ -39,6 +42,13 @@
 /* CAM_PERF: Used for performance (clock, BW etc) logs */
 #define CAM_PERF       (1 << 25)
 #define CAM_CUSTOM     (1 << 26)
+
+#ifdef __CAMERA_EDITOR__
+#define CAM_BRIDGE      (1 << 27)
+#define CAM_BRIDGE_SUB  (1 << 28)
+#define CAM_HUB         (1 << 29)
+#define CAM_MEMENTO     (1 << 30)
+#endif
 
 #define STR_BUFFER_MAX_LENGTH  256
 

@@ -15,6 +15,9 @@
  *
  *  Big-endian to little-endian byte-swapping/bitmaps by
  *        David S. Miller (davem@caip.rutgers.edu), 1995
+ *
+ * This file was modified by Pico Immersive Pte. Ltd ("Pico"). and/or its
+ * affiliates on 2022/10/15
  */
 
 #include <linux/module.h>
@@ -56,6 +59,11 @@
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/ext4.h>
+
+#ifdef CONFIG_BSP_TRACE
+#include <linux/fs_trace_info.h>
+static struct fs_trace_info *ext4_trace_info;
+#endif
 
 static struct ext4_lazy_init *ext4_li_info;
 static struct mutex ext4_li_mtx;
@@ -2261,6 +2269,15 @@ static int ext4_setup_super(struct super_block *sb, struct ext4_super_block *es,
 		ext4_msg(sb, KERN_WARNING,
 			 "warning: checktime reached, "
 			 "running e2fsck is recommended");
+#ifdef CONFIG_BSP_TRACE
+	else
+		ext4_trace_info->e_type |= E_NO_ERROR_REPORT;
+
+	ext4_trace_info->state = (unsigned int)sbi->s_mount_state;
+	if (!(ext4_trace_info->e_type & E_NO_ERROR_REPORT)) {
+		ext4_trace_info->e_type |= E_NEED_FSCK;
+	}
+#endif
 	if (!sbi->s_journal)
 		es->s_state &= cpu_to_le16(~EXT4_VALID_FS);
 	if (!(__s16) le16_to_cpu(es->s_max_mnt_count))
@@ -3607,6 +3624,9 @@ static int ext4_fill_super(struct super_block *sb, void *data, int silent)
 	unsigned int journal_ioprio = DEFAULT_JOURNAL_IOPRIO;
 	ext4_group_t first_not_zeroed;
 
+#ifdef CONFIG_BSP_TRACE
+	ext4_trace_info = kzalloc(sizeof(struct fs_trace_info), GFP_KERNEL);
+#endif
 	if ((data && !orig_data) || !sbi)
 		goto out_free_base;
 
@@ -3620,6 +3640,10 @@ static int ext4_fill_super(struct super_block *sb, void *data, int silent)
 	sbi->s_sb = sb;
 	sbi->s_inode_readahead_blks = EXT4_DEF_INODE_READAHEAD_BLKS;
 	sbi->s_sb_block = sb_block;
+#ifdef CONFIG_BSP_TRACE
+	sprintf(ext4_trace_info->partition, "%s%d", sbi->s_sb->s_bdev->bd_disk->disk_name, sbi->s_sb->s_bdev->bd_partno);
+	ext4_trace_info->fs_type = FS_EXT4;
+#endif
 	if (sb->s_bdev->bd_part)
 		sbi->s_sectors_written_start =
 			part_stat_read(sb->s_bdev->bd_part, sectors[STAT_WRITE]);
@@ -4501,6 +4525,9 @@ no_journal:
 	ext4_orphan_cleanup(sb, es);
 	EXT4_SB(sb)->s_mount_state &= ~EXT4_ORPHAN_FS;
 	if (needs_recovery) {
+#ifdef CONFIG_BSP_TRACE
+		ext4_trace_info->e_type |= E_RECOVER_DATA;
+#endif
 		ext4_msg(sb, KERN_INFO, "recovery complete");
 		ext4_mark_recovery_complete(sb, es);
 	}
@@ -4529,8 +4556,12 @@ no_journal:
 			 sbi->s_es->s_mount_opts,
 			 *sbi->s_es->s_mount_opts ? "; " : "", orig_data);
 
-	if (es->s_error_count)
+	if (es->s_error_count) {
+#ifdef CONFIG_BSP_TRACE
+		ext4_trace_info->e_type |= E_DATA_OPT_FAIL;
+#endif
 		mod_timer(&sbi->s_err_report, jiffies + 300*HZ); /* 5 minutes */
+	}
 
 	/* Enable message ratelimiting. Default is 10 messages per 5 secs. */
 	ratelimit_state_init(&sbi->s_err_ratelimit_state, 5 * HZ, 10);
@@ -4538,6 +4569,11 @@ no_journal:
 	ratelimit_state_init(&sbi->s_msg_ratelimit_state, 5 * HZ, 10);
 
 	kfree(orig_data);
+#ifdef CONFIG_BSP_TRACE
+	if (!strncmp("sd", ext4_trace_info->partition, 2))
+		fs_trace_point_set((void*)(ext4_trace_info), sizeof(struct fs_trace_info), 0);
+	kfree(ext4_trace_info);
+#endif
 	return 0;
 
 cantfind_ext4:
@@ -4609,6 +4645,12 @@ out_free_base:
 	kfree(sbi);
 	kfree(orig_data);
 	fs_put_dax(dax_dev);
+#ifdef CONFIG_BSP_TRACE
+	ext4_trace_info->e_type |= E_MOUNT_FAIL;
+	if (!strncmp("sd", ext4_trace_info->partition, 2))
+		fs_trace_point_set((void*)(ext4_trace_info), sizeof(struct fs_trace_info), 0);
+	kfree(ext4_trace_info);
+#endif
 	return err ? err : ret;
 }
 
@@ -6037,6 +6079,9 @@ static int __init ext4_init_fs(void)
 
 	ratelimit_state_init(&ext4_mount_msg_ratelimit, 30 * HZ, 64);
 	ext4_li_info = NULL;
+#ifdef CONFIG_BSP_TRACE
+	ext4_trace_info = NULL;
+#endif
 	mutex_init(&ext4_li_mtx);
 
 	/* Build-time check for flags consistency */
